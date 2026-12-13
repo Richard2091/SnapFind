@@ -111,14 +111,26 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    public void ShowLauncher()
+    public void ShowLauncher(string? prefillQuery = null)
     {
+        if (prefillQuery is not null)
+        {
+            _vm.QueryText = prefillQuery;
+        }
+
         CenterOnPrimaryUpperThird();
         Opacity = 0;
         Show();
         Activate();
         SearchBox.Focus();
-        SearchBox.SelectAll();
+        if (prefillQuery is not null)
+        {
+            SearchBox.CaretIndex = SearchBox.Text.Length;
+        }
+        else
+        {
+            SearchBox.SelectAll();
+        }
 
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
         {

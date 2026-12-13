@@ -1,0 +1,155 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using SnapFind.App.ViewModels;
+using SnapFind.Core.Frecency;
+using SnapFind.Platform.Win32;
+using SnapFind.Platform.Win32.Explorer;
+using SnapFind.Platform.Win32.Hooks;
+
+namespace SnapFind.App.Views;
+
+public partial class ExplorerQuickMenuWindow : Window
+{
+    private readonly ExplorerWindowService _explorerService;
+    private readonly FrecencyStore _frecency;
+    private nint _hwnd;
+    private nint _targetExplorerHwnd;
+    private bool _isDesktop;
+    private bool _allowClose;
+
+    public ExplorerQuickMenuWindow(ExplorerWindowService explorerService, FrecencyStore frecency)
+    {
+        InitializeComponent();
+        _explorerService = explorerService;
+        _frecency = frecency;
+    }
+
+    public void ForceCloseForExit()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        DwmBackdropHelper.ApplyBackdrop(_hwnd, SnapFindBackdropKind.Acrylic, darkMode: true);
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        if (!_allowClose && IsVisible)
+        {
+            Hide();
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
+    public async Task ShowAtAsync(BlankSpaceDoubleClickEvent evt)
+    {
+        _targetExplorerHwnd = evt.ExplorerHwnd;
+        _isDesktop = evt.IsDesktop;
+
+        IReadOnlyList<OpenExplorerFolder> open = await _explorerService.GetOpenExplorerFoldersAsync().ConfigureAwait(true);
+        var items = new List<QuickSwitchFolderItem>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (OpenExplorerFolder f in open)
+        {
+            if (seen.Add(f.Path))
+            {
+                items.Add(new QuickSwitchFolderItem(f.Name, f.Path, "已打开", f.IsActiveTab ? "当前 Tab" : "打开", f.IsActiveTab));
+            }
+        }
+
+        foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 12))
+        {
+            if (hot.Entry.IsDir && FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) && seen.Add(hot.Entry.ItemKey))
+            {
+                items.Add(new QuickSwitchFolderItem(hot.Entry.Title, hot.Entry.ItemKey, "最近", "最近", false));
+            }
+        }
+
+        if (items.Count == 0)
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            items.Add(new QuickSwitchFolderItem("桌面", desktop, "常用", "常用", false));
+            items.Add(new QuickSwitchFolderItem("文档", docs, "常用", "常用", false));
+        }
+
+        MenuFolderList.ItemsSource = items;
+        MenuFolderList.SelectedIndex = 0;
+
+        (double xDip, double yDip) = DwmBackdropHelper.ScreenPixelsToDip(evt.ScreenX, evt.ScreenY, evt.ExplorerHwnd);
+        Rect work = SystemParameters.WorkArea;
+        Left = Math.Clamp(xDip + 4, work.Left + 6, work.Right - Width - 6);
+        Top = Math.Clamp(yDip + 4, work.Top + 6, work.Bottom - 260);
+
+        Show();
+        Activate();
+        MenuFolderList.Focus();
+    }
+
+    private async Task NavigateToSelectedAsync()
+    {
+        if (MenuFolderList.SelectedItem is not QuickSwitchFolderItem item)
+        {
+            return;
+        }
+
+        Hide();
+
+        if (_isDesktop || _targetExplorerHwnd == 0)
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{item.Path}\"") { UseShellExecute = true });
+        }
+        else
+        {
+            bool ok = await _explorerService.NavigateExplorerWindowAsync(_targetExplorerHwnd, item.Path).ConfigureAwait(true);
+            if (!ok)
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{item.Path}\"") { UseShellExecute = true });
+            }
+        }
+
+        string parent = Path.GetDirectoryName(item.Path) ?? item.Path;
+        _ = _frecency.RecordLaunchAsync(item.Path, item.Name, parent, isDir: true, kind: "folder");
+    }
+
+    private void OnItemClick(object sender, MouseButtonEventArgs e)
+    {
+        _ = NavigateToSelectedAsync();
+    }
+
+    private void OnMenuKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _ = NavigateToSelectedAsync();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            Hide();
+            e.Handled = true;
+        }
+    }
+}

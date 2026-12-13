@@ -26,6 +26,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     private readonly WpfIconCache _iconCache;
     private readonly SnapFindIpcClient _ipcClient;
     private readonly string _pipeName;
+    private readonly Func<IReadOnlyList<string>>? _getDegradationLogs;
 
     private CancellationTokenSource? _searchCts;
     private string _queryText = string.Empty;
@@ -46,7 +47,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         LazyMetadataEnricher metadataEnricher,
         WpfIconCache iconCache,
         SnapFindIpcClient ipcClient,
-        string pipeName)
+        string pipeName,
+        Func<IReadOnlyList<string>>? getDegradationLogs = null)
     {
         _dispatcher = dispatcher;
         _orchestrator = orchestrator;
@@ -55,6 +57,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         _iconCache = iconCache;
         _ipcClient = ipcClient;
         _pipeName = pipeName;
+        _getDegradationLogs = getDegradationLogs;
 
         _ipcClient.ConnectionStateChanged += OnIpcStateChanged;
         _ipcClient.IndexProgressReceived += OnIndexProgress;
@@ -452,6 +455,16 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             catch (Exception ex)
             {
                 sb.AppendLine(CultureInfo.InvariantCulture, $"IPC Status   : Error ({ex.Message})");
+            }
+        }
+
+        if (_getDegradationLogs is not null)
+        {
+            IReadOnlyList<string> logs = _getDegradationLogs();
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Win32 Degradations ({logs.Count}):");
+            foreach (string log in logs)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  {log}");
             }
         }
 

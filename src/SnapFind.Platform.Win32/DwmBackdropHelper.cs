@@ -126,4 +126,31 @@ public static unsafe class DwmBackdropHelper
             _ = Win32Native.SetForegroundWindow(hwnd);
         }
     }
+
+    public static (double LeftDip, double TopDip, double WidthDip, double HeightDip)? GetWindowBoundsDip(nint hwnd)
+    {
+        if (hwnd == 0) return null;
+
+        Win32Native.Rect bounds;
+        if (Win32Native.DwmGetWindowAttribute(hwnd, Win32Native.DwmwaExtendedFrameBounds, out bounds, Marshal.SizeOf<Win32Native.Rect>()) != 0)
+        {
+            if (!Win32Native.GetWindowRect(hwnd, out bounds))
+            {
+                return null;
+            }
+        }
+
+        double scale = Math.Max(96, GetWindowDpi(hwnd)) / 96.0;
+        return (
+            bounds.Left / scale,
+            bounds.Top / scale,
+            Math.Max(0, bounds.Right - bounds.Left) / scale,
+            Math.Max(0, bounds.Bottom - bounds.Top) / scale);
+    }
+
+    public static (double XDip, double YDip) ScreenPixelsToDip(int xPx, int yPx, nint referenceHwnd)
+    {
+        double scale = Math.Max(96, GetWindowDpi(referenceHwnd)) / 96.0;
+        return (xPx / scale, yPx / scale);
+    }
 }

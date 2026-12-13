@@ -3,12 +3,17 @@ using System.Windows;
 using System.Windows.Threading;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
+using SnapFind.App.Views;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Core.Storage;
+using SnapFind.Platform.Win32.Dialogs;
+using SnapFind.Platform.Win32.Explorer;
+using SnapFind.Platform.Win32.Hooks;
+using SnapFind.Platform.Win32.Threading;
 using SnapFind.Plugins.Apps;
 using SnapFind.Plugins.Calc;
 using SnapFind.Plugins.SystemCommands;
@@ -28,6 +33,16 @@ public partial class App : Application, IDisposable
     private SnapFindIpcClient? _ipcClient;
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
+
+    // M2 Win32 / Quick Switch / Explorer enhancement services & windows
+    private StaWorkerQueue? _staWorker;
+    private FileDialogTracker? _dialogTracker;
+    private LowLevelInputHookHost? _inputHooks;
+    private QuickSwitchViewModel? _qsViewModel;
+    private QuickSwitchSidebarWindow? _qsSidebar;
+    private ExplorerMiniSearchViewModel? _miniViewModel;
+    private ExplorerMiniSearchWindow? _miniWindow;
+    private ExplorerQuickMenuWindow? _quickMenu;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -74,6 +89,11 @@ public partial class App : Application, IDisposable
             _ipcClient,
             [appsPlugin, calcPlugin, sysPlugin]);
 
+        _staWorker = new StaWorkerQueue();
+        var explorerService = new ExplorerWindowService(_staWorker);
+        var jumpService = new DialogJumpService(_staWorker);
+        var blankHitTester = new ExplorerBlankHitTester(_staWorker);
+
         _viewModel = new LauncherViewModel(
             Dispatcher,
             orchestrator,
@@ -81,12 +101,47 @@ public partial class App : Application, IDisposable
             _metadataEnricher,
             _iconCache,
             _ipcClient,
-            pipeName);
+            pipeName,
+            _staWorker.GetRecentDegradationLogs);
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
 
         _mainWindow = new MainWindow(_viewModel);
         MainWindow = _mainWindow;
+
+        // M2 Surfaces
+        _qsViewModel = new QuickSwitchViewModel(Dispatcher, explorerService, jumpService, _frecency, _ipcClient);
+        _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel);
+
+        _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
+        _inputHooks = new LowLevelInputHookHost(blankHitTester);
+        _miniWindow = new ExplorerMiniSearchWindow(_miniViewModel, _inputHooks.KeyBuffer);
+        _quickMenu = new ExplorerQuickMenuWindow(explorerService, _frecency);
+
+        _miniViewModel.RequestExpandToMainLauncher += query =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _mainWindow.ShowLauncher(query));
+        };
+
+        _dialogTracker = new FileDialogTracker(_staWorker);
+        _dialogTracker.ActiveDialogChanged += OnActiveDialogChanged;
+        _dialogTracker.DialogBoundsChanged += OnDialogBoundsChanged;
+
+        _inputHooks.DirectTypeTriggered += explorerHwnd =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _ = _miniWindow.ShowForExplorerAsync(explorerHwnd));
+        };
+        _inputHooks.BlankSpaceDoubleClicked += evt =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _ = _quickMenu.ShowAtAsync(evt));
+        };
+        _inputHooks.QuickSwitchCtrlGPressed += dialogHwnd =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _ = _qsViewModel.JumpToMostRecentExplorerAsync(dialogHwnd));
+        };
+
+        _dialogTracker.Start();
+        _inputHooks.Start();
         _mainWindow.ShowLauncher();
 
         // Launch --standalone backend service & start background auto-reconnect.
@@ -95,8 +150,45 @@ public partial class App : Application, IDisposable
         _ipcClient.StartAutoReconnect();
     }
 
+    private void OnActiveDialogChanged(FileDialogInfo? info)
+    {
+        _inputHooks?.SetActiveFileDialogHwnd(info?.Hwnd ?? 0);
+
+        _ = Dispatcher.InvokeAsync(async () =>
+        {
+            if (_qsSidebar is null) return;
+
+            if (info is null)
+            {
+                if (_qsSidebar.IsVisible)
+                {
+                    _qsSidebar.Hide();
+                }
+
+                return;
+            }
+
+            await _qsSidebar.ShowForDialogAsync(info).ConfigureAwait(true);
+            _dialogTracker?.RegisterOwnedWindow(_qsSidebar.WindowHwnd);
+        });
+    }
+
+    private void OnDialogBoundsChanged(FileDialogInfo info)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_qsSidebar is { IsVisible: true })
+            {
+                _qsSidebar.UpdateBounds(info);
+            }
+        });
+    }
+
     private async Task ShutdownGracefullyAsync()
     {
+        _qsSidebar?.ForceCloseForExit();
+        _miniWindow?.ForceCloseForExit();
+        _quickMenu?.ForceCloseForExit();
         _mainWindow?.ForceCloseForExit();
 
         if (_viewModel is not null) await _viewModel.DisposeAsync().ConfigureAwait(true);
@@ -115,6 +207,15 @@ public partial class App : Application, IDisposable
 
     public void Dispose()
     {
+        _inputHooks?.Dispose();
+        _inputHooks = null;
+
+        _dialogTracker?.Dispose();
+        _dialogTracker = null;
+
+        _staWorker?.Dispose();
+        _staWorker = null;
+
         _metadataEnricher?.Dispose();
         _metadataEnricher = null;
 
