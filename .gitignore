@@ -22,3 +22,8 @@ logs/
 *.db
 *.db-shm
 *.db-wal
+
+## Website (VitePress / Node)
+node_modules/
+website/.vitepress/cache/
+website/.vitepress/dist/

@@ -23,8 +23,8 @@ website/
     ├── quick-switch.md      # 对话框右侧边栏、Ctrl+G、资源管理器直接打字与双击菜单
     ├── search-syntax.md     # 中文全拼/首字母、路径片段、扩展名过滤、排序规则
     ├── config.md            # settings.jsonc 配置说明与 Schema 自动补全
-    ├── themes.md            # 四套内置主题 + theme.json / override.xaml 双轨定制
-    └── plugins.md           # SnapFind.PluginSdk (C#) 与 Python/PS 轻脚本开发指南
+    ├── themes.md            # 四套内置主题 + theme.json 定制（及 v1.1 XAML 扩展）
+    └── plugins.md           # SnapFind.PluginSdk (C#) 与前缀脚本插件开发指南
 ```
 
 ## 2. 官网首页信息架构（Landing Page）
@@ -37,8 +37,8 @@ website/
 3. **核心卖点展示区（Bento Grid / 交替图文）**：
    - 双进程防假死架构（零阻塞、不拖死资源管理器）
    - 200 万文件毫秒直达 + 原生中文拼音
-   - 无 DLL 注入 Quick Switch & 根治中文 IME 抢焦点
-   - 4 套内置主题（重点呈现 Win11 与液态玻璃）+ JSONC / 双模式插件
+   - 无 DLL 注入 Quick Switch & 英文直输内置拼音秒出（告别 IME 抢焦点）
+   - 4 套内置主题（重点呈现 Win11 与液态玻璃）+ JSONC / 前缀脚本插件
 4. **核心对比表（SnapFind vs Listary）**：聚焦开源免费、防假死、中文输入法体验、无 DLL 注入、主题与脚本扩展。
 5. **底部行动号召（CTA）与简洁页脚**：引导下载、Star 仓库与进入文档。
 
