@@ -267,6 +267,12 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     public static partial nint GetWindow(nint hwnd, uint uCmd);
 
+    [LibraryImport("user32.dll")]
+    public static partial nint GetParent(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    public static partial short GetKeyState(int nVirtKey);
+
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint FindWindowExW(nint parentHandle, nint childAfter, string? className, string? windowTitle);
 
