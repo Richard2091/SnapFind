@@ -1,16 +1,330 @@
 <Window x:Class="SnapFind.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:SnapFind.App.Views"
         Title="SnapFind"
         Width="680"
-        Height="420"
-        WindowStartupLocation="CenterScreen"
-        Background="#181A20"
-        Foreground="#F8FAFC">
-    <Grid Margin="24">
-        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock Text="SnapFind" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
-            <TextBlock Text="M0 Shell Ready (.NET 10)" FontSize="13" Foreground="#94A3B8" Margin="0,6,0,0" HorizontalAlignment="Center" />
-        </StackPanel>
-    </Grid>
+        SizeToContent="Height"
+        MinHeight="64"
+        MaxHeight="516"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        Background="#AA12151D"
+        Foreground="#F8FAFC"
+        FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
+    <WindowChrome.WindowChrome>
+        <WindowChrome GlassFrameThickness="-1"
+                      CaptionHeight="0"
+                      ResizeBorderThickness="0"
+                      CornerRadius="0" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Ultra-thin dark scroll bar -->
+        <Style x:Key="MinimalScrollBarThumb" TargetType="Thumb">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="#38FFFFFF" CornerRadius="2" Margin="1,2" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="6" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource MinimalScrollBarThumb}" />
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Result row container -->
+        <Style x:Key="LauncherItemContainerStyle" TargetType="ListBoxItem">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="RowBorder"
+                                Height="48"
+                                CornerRadius="8"
+                                Background="Transparent"
+                                Padding="10,0,12,0">
+                            <Grid>
+                                <Border x:Name="SelectionPill"
+                                        Width="3"
+                                        Height="18"
+                                        CornerRadius="1.5"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        Margin="-6,0,0,0"
+                                        Background="#60CDFF"
+                                        Opacity="0" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowBorder" Property="Background" Value="#12FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="RowBorder" Property="Background" Value="#1EFFFFFF" />
+                                <Setter TargetName="SelectionPill" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- Outer Hairline Rim + Specular Top Highlight -->
+    <Border BorderThickness="1">
+        <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#38FFFFFF" Offset="0.0" />
+                <GradientStop Color="#14FFFFFF" Offset="0.5" />
+                <GradientStop Color="#26FFFFFF" Offset="1.0" />
+            </LinearGradientBrush>
+        </Border.BorderBrush>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Non-blocking Service / Indexing Status Strip (only visible when needed) -->
+            <Border Grid.Row="0"
+                    Visibility="{Binding ShowStatusBanner, Converter={StaticResource BoolToVis}}"
+                    Background="#14F59E0B"
+                    BorderBrush="#22F59E0B"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,6">
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right"
+                            Content="启用文件索引"
+                            Visibility="{Binding CanRetryElevation, Converter={StaticResource BoolToVis}}"
+                            Click="OnRetryElevationClick"
+                            Padding="8,2"
+                            Margin="8,0,0,0"
+                            FontSize="11"
+                            Foreground="#60CDFF"
+                            Background="#1A60CDFF"
+                            BorderBrush="#4460CDFF"
+                            BorderThickness="1"
+                            Cursor="Hand" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="6" Height="6" Fill="#F59E0B" Margin="0,0,8,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding StatusBannerText}"
+                                   FontSize="11.5"
+                                   Foreground="#E2E8F0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Row 1: Search Header (drag-move enabled on empty areas) -->
+            <Grid Grid.Row="1" Height="58" Margin="16,0,14,0" MouseLeftButtonDown="OnHeaderMouseDown">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Minimal Vector Search Icon -->
+                <Path Grid.Column="0"
+                      Width="18"
+                      Height="18"
+                      Stretch="Uniform"
+                      Stroke="#60CDFF"
+                      StrokeThickness="1.8"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      Margin="0,0,12,0"
+                      VerticalAlignment="Center"
+                      Data="M 11,4 A 7,7 0 1 0 11,18 A 7,7 0 1 0 11,4 Z M 16.2,16.2 L 20.5,20.5" />
+
+                <!-- Borderless Search Input -->
+                <Grid Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="搜索文件、拼音首字母、应用、=计算 或 >命令..."
+                               FontSize="16.5"
+                               Foreground="#64748B"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <TextBox x:Name="SearchBox"
+                             Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="#F8FAFC"
+                             CaretBrush="#60CDFF"
+                             SelectionBrush="#4460CDFF"
+                             FontSize="16.5"
+                             VerticalContentAlignment="Center"
+                             PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
+                </Grid>
+
+                <!-- Quiet Latency Pill -->
+                <Border Grid.Column="2"
+                        Visibility="{Binding HasLatencyText, Converter={StaticResource BoolToVis}}"
+                        Background="#12FFFFFF"
+                        CornerRadius="99"
+                        Padding="8,3"
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LatencyText}"
+                               FontSize="11"
+                               Foreground="#94A3B8" />
+                </Border>
+            </Grid>
+
+            <!-- Row 2: Results Area -->
+            <Grid Grid.Row="2" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="1" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Rectangle Grid.Row="0" Fill="#14FFFFFF" />
+
+                <ListBox x:Name="ResultsList"
+                         Grid.Row="1"
+                         ItemsSource="{Binding Results}"
+                         SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource LauncherItemContainerStyle}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="8,6"
+                         MaxHeight="392"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         MouseDoubleClick="OnResultDoubleClick"
+                         PreviewKeyDown="OnResultsPreviewKeyDown">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="4,0,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Icon (real Shell HICON or minimal vector fallback) -->
+                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                    <Image Source="{Binding IconSource}"
+                                           Width="20"
+                                           Height="20"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           Visibility="{Binding HasRealIcon, Converter={StaticResource BoolToVis}}" />
+                                    <Path Width="15"
+                                          Height="15"
+                                          Stretch="Uniform"
+                                          Fill="#7AA2D6"
+                                          Data="M 4,2 C 2.9,2 2,2.9 2,4 L 2,16 C 2,17.1 2.9,18 4,18 L 16,18 C 17.1,18 18,17.1 18,16 L 18,7 L 13,2 Z M 12,3.5 L 16.5,8 L 12,8 Z">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasRealIcon}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Grid>
+
+                                <!-- Title (with matched highlights) + Path Subtitle -->
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
+                                                   views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
+                                                   FontSize="13.5"
+                                                   Foreground="#F8FAFC"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="370" />
+                                        <Border Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                                                Background="#1860CDFF"
+                                                BorderBrush="#2E60CDFF"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="5,0"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding BadgeText}"
+                                                       FontSize="10"
+                                                       Foreground="#60CDFF" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Subtitle}"
+                                               FontSize="11.5"
+                                               Foreground="#8A94A6"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,1,0,0" />
+                                </StackPanel>
+
+                                <!-- Right-aligned Lazy Metadata -->
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding MetadataText}"
+                                           FontSize="11"
+                                           Foreground="#7E889B"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+
+            <!-- Row 3: Minimal Quiet Footer -->
+            <Border Grid.Row="3"
+                    Background="#08FFFFFF"
+                    BorderBrush="#10FFFFFF"
+                    BorderThickness="0,1,0,0"
+                    Padding="16,5">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right"
+                               FontSize="11"
+                               Foreground="#64748B">
+                        <Run Text="{Binding HotKeyHint, Mode=OneWay}" /><Run Text=" 呼出" />
+                    </TextBlock>
+                    <TextBlock Text="↵ 打开   ·   Ctrl+↵ 资源管理器定位   ·   ↑↓ 选择   ·   Esc 隐藏"
+                               FontSize="11"
+                               Foreground="#64748B" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Border>
 </Window>

@@ -10,5 +10,8 @@
     <ProjectReference Include="..\SnapFind.Platform.Win32\SnapFind.Platform.Win32.csproj" />
     <ProjectReference Include="..\SnapFind.PluginSdk\SnapFind.PluginSdk.csproj" />
     <ProjectReference Include="..\SnapFind.Protocol\SnapFind.Protocol.csproj" />
+    <ProjectReference Include="..\Plugins\SnapFind.Plugin.Apps\SnapFind.Plugin.Apps.csproj" />
+    <ProjectReference Include="..\Plugins\SnapFind.Plugin.Calc\SnapFind.Plugin.Calc.csproj" />
+    <ProjectReference Include="..\Plugins\SnapFind.Plugin.System\SnapFind.Plugin.System.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,95 @@
+using System.Runtime.InteropServices;
+
+namespace SnapFind.Platform.Win32;
+
+public enum SnapFindBackdropKind
+{
+    Acrylic = 0,
+    Mica = 1
+}
+
+/// <summary>
+/// Configures native hardware DWM backdrops on Win11 (22000+) and Win10 Acrylic with drag-lag mitigation.
+/// </summary>
+public static unsafe class DwmBackdropHelper
+{
+    // ABGR dark obsidian tint (#CC14171F -> alpha=0xCC, B=0x1F, G=0x17, R=0x14)
+    private const uint Win10AcrylicDarkTintAbgr = 0xCC1F1714;
+    private const uint Win10BlurDarkTintAbgr = 0xE61F1714;
+
+    public static bool IsWindows11OrGreater => Environment.OSVersion.Version.Build >= 22000;
+
+    public static void ApplyBackdrop(nint hwnd, SnapFindBackdropKind kind = SnapFindBackdropKind.Acrylic, bool darkMode = true)
+    {
+        if (hwnd == 0) return;
+
+        int dark = darkMode ? 1 : 0;
+        _ = Win32Native.DwmSetWindowAttribute(hwnd, Win32Native.DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+
+        var margins = new Win32Native.Margins { LeftWidth = -1, RightWidth = -1, TopHeight = -1, BottomHeight = -1 };
+        _ = Win32Native.DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+        if (IsWindows11OrGreater)
+        {
+            int cornerPref = Win32Native.DwmwcpRound;
+            _ = Win32Native.DwmSetWindowAttribute(hwnd, Win32Native.DwmwaWindowCornerPreference, ref cornerPref, sizeof(int));
+
+            int backdrop = kind == SnapFindBackdropKind.Mica
+                ? Win32Native.DwmsbtMainWindow
+                : Win32Native.DwmsbtTransientWindow;
+            _ = Win32Native.DwmSetWindowAttribute(hwnd, Win32Native.DwmwaSystemBackdropType, ref backdrop, sizeof(int));
+        }
+        else
+        {
+            SetWin10Accent(hwnd, Win32Native.AccentEnableAcrylicBlurBehind, Win10AcrylicDarkTintAbgr);
+        }
+    }
+
+    /// <summary>
+    /// Mitigates the Win10 Acrylic drag stutter by temporarily downgrading during WM_ENTERSIZEMOVE.
+    /// </summary>
+    public static void HandleSizeMoveMessage(nint hwnd, int msg, SnapFindBackdropKind kind = SnapFindBackdropKind.Acrylic)
+    {
+        if (IsWindows11OrGreater || hwnd == 0) return;
+
+        if (msg == Win32Native.WmEnterSizeMove)
+        {
+            SetWin10Accent(hwnd, Win32Native.AccentEnableBlurBehind, Win10BlurDarkTintAbgr);
+        }
+        else if (msg == Win32Native.WmExitSizeMove)
+        {
+            int state = kind == SnapFindBackdropKind.Acrylic
+                ? Win32Native.AccentEnableAcrylicBlurBehind
+                : Win32Native.AccentEnableBlurBehind;
+            SetWin10Accent(hwnd, state, Win10AcrylicDarkTintAbgr);
+        }
+    }
+
+    private static void SetWin10Accent(nint hwnd, int accentState, uint gradientAbgr)
+    {
+        var accent = new Win32Native.AccentPolicy
+        {
+            AccentState = accentState,
+            AccentFlags = 2,
+            GradientColor = gradientAbgr,
+            AnimationId = 0
+        };
+
+        int size = Marshal.SizeOf<Win32Native.AccentPolicy>();
+        var data = new Win32Native.WindowCompositionAttributeData
+        {
+            Attribute = Win32Native.WcaAccentPolicy,
+            SizeOfData = size,
+            Data = (nint)(&accent)
+        };
+
+        _ = Win32Native.SetWindowCompositionAttribute(hwnd, ref data);
+    }
+
+    public static int GetWindowDpi(nint hwnd)
+    {
+        if (hwnd == 0) return 96;
+        uint dpi = Win32Native.GetDpiForWindow(hwnd);
+        return dpi == 0 ? 96 : (int)dpi;
+    }
+}
