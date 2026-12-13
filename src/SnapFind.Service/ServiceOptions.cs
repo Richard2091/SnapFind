@@ -3,7 +3,8 @@ namespace SnapFind.Service;
 public sealed record ServiceOptions(
     bool Standalone,
     int? ParentPid,
-    string PipeName)
+    string PipeName,
+    bool UseMock = false)
 {
     public const string DefaultPipeName = "SnapFind.Ipc.v1";
 
@@ -12,6 +13,7 @@ public sealed record ServiceOptions(
         bool standalone = false;
         int? parentPid = null;
         string pipeName = DefaultPipeName;
+        bool useMock = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -23,6 +25,10 @@ public sealed record ServiceOptions(
             else if (string.Equals(arg, "--service", StringComparison.OrdinalIgnoreCase))
             {
                 standalone = false;
+            }
+            else if (string.Equals(arg, "--mock", StringComparison.OrdinalIgnoreCase))
+            {
+                useMock = true;
             }
             else if (string.Equals(arg, "--parent-pid", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
@@ -41,6 +47,6 @@ public sealed record ServiceOptions(
             }
         }
 
-        return new ServiceOptions(standalone, parentPid, pipeName);
+        return new ServiceOptions(standalone, parentPid, pipeName, useMock);
     }
 }

@@ -1,13 +1,14 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Text.Json;
 using SnapFind.Engine;
 using SnapFind.Protocol;
 
 namespace SnapFind.Service;
 
 /// <summary>
-/// Full-duplex multiplexed Named Pipe server supporting concurrent requests and instant CancellationToken aborts.
+/// Full-duplex multiplexed Named Pipe server supporting concurrent requests, event broadcasts, and instant CancellationToken aborts.
 /// </summary>
 public sealed class PipeServerHost : IAsyncDisposable
 {
@@ -18,6 +19,8 @@ public sealed class PipeServerHost : IAsyncDisposable
     private readonly bool _standalone;
     private readonly IIndexEngine _engine;
     private readonly PipeSecurity _pipeSecurity;
+    private readonly ConcurrentDictionary<int, (NamedPipeServerStream Pipe, SemaphoreSlim WriteLock)> _clients = new();
+    private int _nextClientId;
     private long _lastReindexTimestamp;
 
     public PipeServerHost(string pipeName, bool standalone, IIndexEngine engine)
@@ -98,7 +101,9 @@ public sealed class PipeServerHost : IAsyncDisposable
 
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken hostCancellation)
     {
+        int clientId = Interlocked.Increment(ref _nextClientId);
         var writeLock = new SemaphoreSlim(1, 1);
+        _clients[clientId] = (pipe, writeLock);
         var inFlight = new ConcurrentDictionary<long, CancellationTokenSource>();
         List<Task> handlerTasks = [];
 
@@ -151,6 +156,8 @@ public sealed class PipeServerHost : IAsyncDisposable
         }
         finally
         {
+            _clients.TryRemove(clientId, out _);
+
             foreach (KeyValuePair<long, CancellationTokenSource> entry in inFlight)
             {
                 try
@@ -312,6 +319,33 @@ public sealed class PipeServerHost : IAsyncDisposable
                     envelope.CorrelationId,
                     envelope.Method,
                     Error: new IpcError(IpcErrorCodes.UnknownMethod, $"Unknown method '{envelope.Method}'."));
+        }
+    }
+
+    public async Task BroadcastEventAsync(string method, JsonElement payload, CancellationToken cancellationToken = default)
+    {
+        if (_clients.IsEmpty)
+        {
+            return;
+        }
+
+        var eventEnvelope = new IpcEnvelope(MessageKind.Event, 0, method, payload);
+        foreach (KeyValuePair<int, (NamedPipeServerStream Pipe, SemaphoreSlim WriteLock)> kv in _clients)
+        {
+            if (!kv.Value.Pipe.IsConnected)
+            {
+                continue;
+            }
+
+            try
+            {
+                await IpcFrameCodec.WriteEnvelopeAsync(kv.Value.Pipe, eventEnvelope, kv.Value.WriteLock, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore disconnected client write errors.
+            }
         }
     }
 

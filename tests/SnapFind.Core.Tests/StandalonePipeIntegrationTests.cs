@@ -51,7 +51,10 @@ public sealed class StandalonePipeIntegrationTests
         await using var client = new SnapFindIpcClient(pipeName);
         await client.ConnectAsync(TimeSpan.FromSeconds(3));
 
-        using var reqCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
+        // Warm up serialization & IPC path so the 120ms timer cancels an in-flight server query.
+        _ = await client.GetStatusAsync();
+
+        using var reqCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(120));
         long start = Stopwatch.GetTimestamp();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
@@ -117,5 +120,55 @@ public sealed class StandalonePipeIntegrationTests
         await Task.WhenAny(monitor, Task.Delay(TimeSpan.FromSeconds(2)));
         Assert.True(shutdownCts.IsCancellationRequested);
         await monitor;
+    }
+
+    [Fact]
+    public void ServiceOptions_Parse_SupportsStandaloneMockAndPipeFlags()
+    {
+        ServiceOptions opts = ServiceOptions.Parse(["--standalone", "--parent-pid", "1234", "--pipe", "MyPipe", "--mock"]);
+        Assert.True(opts.Standalone);
+        Assert.Equal(1234, opts.ParentPid);
+        Assert.Equal("MyPipe", opts.PipeName);
+        Assert.True(opts.UseMock);
+    }
+
+    [Fact]
+    public async Task BroadcastEvent_DeliversIndexProgressAndReadyToConnectedClient()
+    {
+        string pipeName = $"SnapFind.Test.{Guid.NewGuid():N}";
+        var engine = new MockIndexEngine();
+        await using var host = new PipeServerHost(pipeName, standalone: true, engine);
+        var firstInstance = host.CreateListeningInstance();
+
+        using var hostCts = new CancellationTokenSource();
+        Task serverTask = host.RunAsync(firstInstance, hostCts.Token);
+
+        await using var client = new SnapFindIpcClient(pipeName);
+        var progressTcs = new TaskCompletionSource<IndexProgressEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readyTcs = new TaskCompletionSource<IndexReadyEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        client.IndexProgressReceived += evt => progressTcs.TrySetResult(evt);
+        client.IndexReadyReceived += evt => readyTcs.TrySetResult(evt);
+
+        await client.ConnectAsync(TimeSpan.FromSeconds(3));
+        _ = await client.GetStatusAsync(); // Ensure server accepted & read loop is active.
+
+        await host.BroadcastEventAsync(
+            IpcMethods.IndexProgress,
+            SnapFindJsonContext.SerializeToElement(new IndexProgressEvent("C:", 5000, 42), SnapFindJsonContext.Default.IndexProgressEvent));
+
+        await host.BroadcastEventAsync(
+            IpcMethods.IndexReady,
+            SnapFindJsonContext.SerializeToElement(new IndexReadyEvent(1, 5000, 12.5), SnapFindJsonContext.Default.IndexReadyEvent));
+
+        IndexProgressEvent progress = await progressTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        IndexReadyEvent ready = await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal("C:", progress.DriveLetter);
+        Assert.Equal(42, progress.Percent);
+        Assert.Equal(5000, ready.TotalEntries);
+
+        await hostCts.CancelAsync();
+        await serverTask;
     }
 }
