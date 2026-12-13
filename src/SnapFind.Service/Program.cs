@@ -9,6 +9,13 @@ public static class Program
     public static async Task<int> Main(string[] args)
     {
         ServiceOptions options = ServiceOptions.Parse(args);
+        string sanitizedPipe = string.Concat(options.PipeName.Select(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' ? ch : '_'));
+        using Mutex instanceMutex = AcquireSingleInstanceMutex(sanitizedPipe, out bool createdNew);
+        if (!createdNew)
+        {
+            return 0;
+        }
+
         using var shutdownCts = new CancellationTokenSource();
 
         Console.CancelKeyPress += (_, e) =>
@@ -62,8 +69,29 @@ public static class Program
             {
                 await watchdogTask.ConfigureAwait(false);
             }
+
+            try
+            {
+                instanceMutex.ReleaseMutex();
+            }
+            catch
+            {
+                // Ignore if already released on thread exit.
+            }
         }
 
         return 0;
+    }
+
+    private static Mutex AcquireSingleInstanceMutex(string sanitizedPipe, out bool createdNew)
+    {
+        try
+        {
+            return new Mutex(initiallyOwned: true, $@"Global\SnapFind.Service.{sanitizedPipe}", out createdNew);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new Mutex(initiallyOwned: true, $@"Local\SnapFind.Service.{sanitizedPipe}", out createdNew);
+        }
     }
 }

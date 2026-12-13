@@ -206,6 +206,11 @@ public partial class MainWindow : Window, IDisposable
         return item;
     }
 
+    public void InitializeHiddenForTray()
+    {
+        new WindowInteropHelper(this).EnsureHandle();
+    }
+
     public void ShowLauncher(string? prefillQuery = null)
     {
         if (prefillQuery is not null)

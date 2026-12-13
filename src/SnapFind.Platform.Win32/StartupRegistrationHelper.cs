@@ -35,7 +35,7 @@ public static class StartupRegistrationHelper
                 string? exePath = Environment.ProcessPath;
                 if (!string.IsNullOrEmpty(exePath))
                 {
-                    key.SetValue(ValueName, $"\"{exePath}\"");
+                    key.SetValue(ValueName, $"\"{exePath}\" --minimized");
                 }
             }
             else

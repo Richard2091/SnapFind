@@ -26,9 +26,12 @@ namespace SnapFind.App;
 public partial class App : Application, IDisposable
 {
     private const string SingleInstanceMutexName = @"Local\SnapFind.App.SingleInstance";
+    private const string WakeEventName = @"Local\SnapFind.App.WakeEvent";
 
     private Mutex? _instanceMutex;
     private bool _ownsMutex;
+    private EventWaitHandle? _wakeEvent;
+    private CancellationTokenSource? _wakeCts;
     private FrecencyStore? _frecency;
     private LazyMetadataEnricher? _metadataEnricher;
     private WpfIconCache? _iconCache;
@@ -57,6 +60,16 @@ public partial class App : Application, IDisposable
         _ownsMutex = createdNew;
         if (!createdNew)
         {
+            try
+            {
+                using var wake = EventWaitHandle.OpenExisting(WakeEventName);
+                wake.Set();
+            }
+            catch
+            {
+                // Primary instance may still be initializing.
+            }
+
             _instanceMutex.Dispose();
             _instanceMutex = null;
             Shutdown(0);
@@ -209,7 +222,23 @@ public partial class App : Application, IDisposable
         }
 
         _inputHooks.Start();
-        _mainWindow.ShowLauncher();
+
+        _wakeCts = new CancellationTokenSource();
+        _wakeEvent = new EventWaitHandle(initialState: false, EventResetMode.AutoReset, WakeEventName);
+        StartWakeListener(_wakeEvent, _wakeCts.Token);
+
+        bool startMinimized = e.Args.Any(a =>
+            a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("--background", StringComparison.OrdinalIgnoreCase));
+
+        if (startMinimized)
+        {
+            _mainWindow.InitializeHiddenForTray();
+        }
+        else
+        {
+            _mainWindow.ShowLauncher();
+        }
 
         // Launch --standalone backend service (unless shared elevated task pipe is active) & auto-reconnect.
         if (useSharedPipe)
@@ -380,6 +409,12 @@ public partial class App : Application, IDisposable
 
     public void Dispose()
     {
+        _wakeCts?.Cancel();
+        _wakeEvent?.Dispose();
+        _wakeEvent = null;
+        _wakeCts?.Dispose();
+        _wakeCts = null;
+
         _themeManager?.Dispose();
         _themeManager = null;
 
@@ -411,6 +446,27 @@ public partial class App : Application, IDisposable
         }
 
         GC.SuppressFinalize(this);
+    }
+
+    private void StartWakeListener(EventWaitHandle wakeEvent, CancellationToken ct)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                WaitHandle[] handles = [wakeEvent, ct.WaitHandle];
+                while (!ct.IsCancellationRequested)
+                {
+                    int signaled = WaitHandle.WaitAny(handles);
+                    if (signaled != 0 || ct.IsCancellationRequested) break;
+                    _ = Dispatcher.InvokeAsync(() => _mainWindow?.ShowLauncher());
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Shutdown disposed wait handles cleanly.
+            }
+        }, CancellationToken.None);
     }
 
     private static void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
