@@ -40,7 +40,6 @@ public partial class QuickSwitchSidebarWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
         DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
     }
 
@@ -59,10 +58,7 @@ public partial class QuickSwitchSidebarWindow : Window
 
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
-        if (_hwnd != 0)
-        {
-            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
-        }
+        // Layered rounded sidebar draws via DynamicResource brushes.
     }
 
     public void ShowForDialog(FileDialogInfo info)
@@ -96,10 +92,10 @@ public partial class QuickSwitchSidebarWindow : Window
 
     private void ApplyDockBounds(DockLayoutResult dock)
     {
-        Left = dock.LeftDip;
-        Top = dock.TopDip;
-        Width = dock.WidthDip;
-        Height = dock.HeightDip;
+        Left = dock.LeftDip - 6;
+        Top = dock.TopDip - 8;
+        Width = dock.WidthDip + 20;
+        Height = dock.HeightDip + 22;
     }
 
     private void OnSearchBoxMouseDown(object sender, MouseButtonEventArgs e)

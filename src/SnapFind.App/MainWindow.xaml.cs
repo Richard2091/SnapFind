@@ -57,7 +57,6 @@ public partial class MainWindow : Window, IDisposable
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
 
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
         _hotKeyHost.Register(_hwnd, PreferredHotKeyPreset);
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
         _trayHost.Initialize(_hwnd, $"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
@@ -119,15 +118,11 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
-        if (_hwnd != 0)
-        {
-            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
-        }
+        // Layered rounded floating surface draws directly via DynamicResource brushes.
     }
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        DwmBackdropHelper.HandleSizeMoveMessage(hwnd, msg, _themeManager.BackdropKind, _themeManager.IsDarkMode);
         if (SystemThemeDetector.IsSystemThemeChangeMessage(msg, lParam))
         {
             _themeManager.HandleSystemThemeBroadcast();
@@ -485,6 +480,12 @@ public partial class MainWindow : Window, IDisposable
         {
             DragMove();
         }
+    }
+
+    private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
+    {
+        HideLauncher();
+        RequestOpenSettings?.Invoke();
     }
 
     private void OnRetryElevationClick(object sender, RoutedEventArgs e)

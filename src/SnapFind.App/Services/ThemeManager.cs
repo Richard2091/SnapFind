@@ -4,6 +4,8 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
 
 namespace SnapFind.App.Services;
 
@@ -96,9 +98,14 @@ public sealed class ThemeManager : IDisposable
         _isDarkMode = resolvedIsDark;
         _backdropKind = backdrop;
 
-        ResourceDictionary nextDict = BuildResourceDictionary(palette);
+        ResourceDictionary nextDict = BuildResourceDictionary(palette, resolvedIsDark);
         if (Application.Current is { } app)
         {
+            ApplicationThemeManager.Apply(
+                resolvedIsDark ? ApplicationTheme.Dark : ApplicationTheme.Light,
+                WindowBackdropType.None,
+                updateAccent: false);
+
             var merged = app.Resources.MergedDictionaries;
             if (_activeThemeDictionary is not null)
             {
@@ -112,7 +119,7 @@ public sealed class ThemeManager : IDisposable
         ThemeChanged?.Invoke(_isDarkMode, _backdropKind);
     }
 
-    private static ResourceDictionary BuildResourceDictionary(ThemePaletteSpec p)
+    private static ResourceDictionary BuildResourceDictionary(ThemePaletteSpec p, bool isDark)
     {
         var dict = new ResourceDictionary();
         dict["SfWindowBgBrush"] = CreateFrozenBrush(p.WindowBg);
@@ -144,7 +151,36 @@ public sealed class ThemeManager : IDisposable
         dict["SfToastBorderBrush"] = CreateFrozenBrush(p.ToastBorder);
         dict["SfToastTextBrush"] = CreateFrozenBrush(p.ToastText);
         dict["SfIconFallbackBrush"] = CreateFrozenBrush(p.IconFallback);
+
+        // Extended modern UI tokens (Cards, Keycaps, Nav Rail, Elevation Shadows, Specular Sheen)
+        dict["SfCardBgBrush"] = CreateFrozenBrush(isDark ? "#0DFFFFFF" : "#FFFFFFFF");
+        dict["SfCardBorderBrush"] = CreateFrozenBrush(isDark ? "#18FFFFFF" : "#1A0F172A");
+        dict["SfNavRailBgBrush"] = CreateFrozenBrush(isDark ? "#1E000000" : "#070F172A");
+        dict["SfIconTileBgBrush"] = CreateFrozenBrush(isDark ? "#12FFFFFF" : "#0C0F172A");
+        dict["SfKbdBgBrush"] = CreateFrozenBrush(isDark ? "#15FFFFFF" : "#0B0F172A");
+        dict["SfKbdBorderBrush"] = CreateFrozenBrush(isDark ? "#26FFFFFF" : "#1C0F172A");
+        dict["SfShadowColor"] = (Color)ColorConverter.ConvertFromString(isDark ? "#D0000000" : "#3A0F172A");
+        dict["SfSuccessBrush"] = CreateFrozenBrush(isDark ? "#34D399" : "#059669");
+        dict["SfDangerBrush"] = CreateFrozenBrush(isDark ? "#F87171" : "#DC2626");
+        dict["SfSpecularSheenBrush"] = CreateSpecularSheenBrush(isDark);
         return dict;
+    }
+
+    private static LinearGradientBrush CreateSpecularSheenBrush(bool isDark)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0),
+            GradientStops =
+            [
+                new GradientStop(Colors.Transparent, 0.0),
+                new GradientStop((Color)ColorConverter.ConvertFromString(isDark ? "#38FFFFFF" : "#AAFFFFFF"), 0.5),
+                new GradientStop(Colors.Transparent, 1.0)
+            ]
+        };
+        brush.Freeze();
+        return brush;
     }
 
     private static SolidColorBrush CreateFrozenBrush(string hex)

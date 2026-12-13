@@ -46,15 +46,11 @@ public partial class ExplorerMiniSearchWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
     }
 
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
-        if (_hwnd != 0)
-        {
-            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
-        }
+        // Layered rounded mini search draws via DynamicResource brushes.
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -229,13 +225,13 @@ public partial class ExplorerMiniSearchWindow : Window
 
         if (bounds is { } b && b.WidthDip > 380 && b.HeightDip > 260)
         {
-            Left = Math.Clamp(b.LeftDip + b.WidthDip - Width - 16, work.Left + 8, work.Right - Width - 8);
-            Top = Math.Clamp(b.TopDip + b.HeightDip - 240 - 16, work.Top + 8, work.Bottom - 260);
+            Left = Math.Clamp(b.LeftDip + b.WidthDip - Width - 4, work.Left + 4, work.Right - Width - 4);
+            Top = Math.Clamp(b.TopDip + b.HeightDip - 248 - 4, work.Top + 4, work.Bottom - 268);
         }
         else
         {
-            Left = work.Right - Width - 20;
-            Top = work.Bottom - 280;
+            Left = work.Right - Width - 10;
+            Top = work.Bottom - 290;
         }
     }
 

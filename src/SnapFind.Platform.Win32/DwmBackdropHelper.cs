@@ -21,6 +21,13 @@ public static unsafe class DwmBackdropHelper
 
     public static bool IsWindows11OrGreater => Environment.OSVersion.Version.Build >= 22000;
 
+    public static void ApplyDarkTitleBar(nint hwnd, bool darkMode)
+    {
+        if (hwnd == 0) return;
+        int dark = darkMode ? 1 : 0;
+        _ = Win32Native.DwmSetWindowAttribute(hwnd, Win32Native.DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+    }
+
     public static void ApplyBackdrop(nint hwnd, SnapFindBackdropKind kind = SnapFindBackdropKind.Acrylic, bool darkMode = true)
     {
         if (hwnd == 0) return;

@@ -609,7 +609,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    private async Task<string> BuildDiagnosticReportAsync()
+    public async Task<string> BuildDiagnosticReportAsync()
     {
         var sb = new StringBuilder();
         sb.AppendLine("SnapFind Diagnostic Report (M1)");

@@ -7,6 +7,9 @@
     <ApplicationIcon>Assets\SnapFind.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\SnapFind.Core\SnapFind.Core.csproj" />
     <ProjectReference Include="..\SnapFind.Platform.Win32\SnapFind.Platform.Win32.csproj" />
     <ProjectReference Include="..\SnapFind.PluginSdk\SnapFind.PluginSdk.csproj" />

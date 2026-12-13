@@ -1,16 +1,18 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Interop;
+using Microsoft.Win32;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
+using Wpf.Ui.Controls;
+using Button = System.Windows.Controls.Button;
 
 namespace SnapFind.App.Views;
 
-public partial class SettingsWindow : Window
+public partial class SettingsWindow : FluentWindow
 {
     private readonly SettingsViewModel _vm;
     private readonly ThemeManager _themeManager;
@@ -48,7 +50,7 @@ public partial class SettingsWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
+        SyncTitleBarTheme();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -66,21 +68,28 @@ public partial class SettingsWindow : Window
 
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
-        if (_hwnd != 0)
-        {
-            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
-        }
+        SyncTitleBarTheme();
+        _vm.RefreshAll();
     }
 
-    private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
+    private void SyncTitleBarTheme()
     {
-        if (e.LeftButton == MouseButtonState.Pressed)
+        if (_hwnd == 0) return;
+
+        DwmBackdropHelper.ApplyDarkTitleBar(_hwnd, _themeManager.IsDarkMode);
+        if (DwmBackdropHelper.IsWindows11OrGreater)
         {
-            DragMove();
+            DwmBackdropHelper.ApplyBackdrop(_hwnd, SnapFindBackdropKind.Mica, _themeManager.IsDarkMode);
         }
     }
 
-    private void OnCloseClick(object sender, RoutedEventArgs e) => Hide();
+    private void OnNavItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string raw } && int.TryParse(raw, out int index))
+        {
+            _vm.SelectedNavIndex = index;
+        }
+    }
 
     private void OnThemeButtonClick(object sender, RoutedEventArgs e)
     {
@@ -98,7 +107,29 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnBrowseFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "选择要收藏的文件夹",
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            _vm.AddFavoriteFolder(dialog.FolderName);
+        }
+    }
+
     private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => _vm.AddFavoriteFolder();
+
+    private void OnOpenFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path })
+        {
+            _vm.OpenFavoriteFolder(path);
+        }
+    }
 
     private void OnRemoveFavoriteClick(object sender, RoutedEventArgs e)
     {
@@ -111,4 +142,5 @@ public partial class SettingsWindow : Window
     private void OnReindexClick(object sender, RoutedEventArgs e) => _vm.TriggerReindexNow();
     private void OnInstallTaskClick(object sender, RoutedEventArgs e) => _vm.InstallElevatedTask();
     private void OnUninstallTaskClick(object sender, RoutedEventArgs e) => _vm.UninstallElevatedTask();
+    private void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) => _ = _vm.CopyDiagnosticsAsync();
 }

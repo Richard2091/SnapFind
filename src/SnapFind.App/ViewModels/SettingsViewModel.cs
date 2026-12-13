@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using SnapFind.App.Services;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Settings;
@@ -11,8 +13,18 @@ using SnapFind.Platform.Win32;
 
 namespace SnapFind.App.ViewModels;
 
-public sealed record ThemeChoiceItem(string Id, string DisplayName, bool IsSelected);
+public sealed record ThemeChoiceItem(
+    string Id,
+    string DisplayName,
+    string Description,
+    string PreviewBgHex,
+    string PreviewCardHex,
+    string PreviewAccentHex,
+    string PreviewTextHex,
+    bool IsSelected);
+
 public sealed record ColorModeChoiceItem(ThemeColorMode Mode, string Label, bool IsSelected);
+public sealed record FavoriteFolderItem(string Name, string FullPath);
 
 public sealed class SettingsViewModel : INotifyPropertyChanged
 {
@@ -21,10 +33,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly ThemeManager _themeManager;
     private readonly SnapFindIpcClient _ipcClient;
     private readonly Action _triggerReindex;
+    private readonly Func<bool>? _isElevatedTaskInstalled;
     private readonly Action<Action<string>>? _installElevatedTask;
     private readonly Action<Action<string>>? _uninstallElevatedTask;
-    private readonly Func<bool>? _isElevatedTaskInstalled;
+    private readonly Func<Task<string>>? _buildDiagnostics;
 
+    private int _selectedNavIndex;
     private string _newFavoritePath = string.Empty;
     private string _feedbackMessage = string.Empty;
 
@@ -36,7 +50,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Action triggerReindex,
         Func<bool>? isElevatedTaskInstalled = null,
         Action<Action<string>>? installElevatedTask = null,
-        Action<Action<string>>? uninstallElevatedTask = null)
+        Action<Action<string>>? uninstallElevatedTask = null,
+        Func<Task<string>>? buildDiagnostics = null)
     {
         _getSettings = getSettings;
         _updateSettings = updateSettings;
@@ -46,6 +61,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _isElevatedTaskInstalled = isElevatedTaskInstalled;
         _installElevatedTask = installElevatedTask;
         _uninstallElevatedTask = uninstallElevatedTask;
+        _buildDiagnostics = buildDiagnostics;
 
         RefreshAll();
     }
@@ -53,8 +69,40 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ObservableCollection<ThemeChoiceItem> Themes { get; } = [];
     public ObservableCollection<ColorModeChoiceItem> ColorModes { get; } = [];
     public ObservableCollection<string> FavoriteFolders { get; } = [];
+    public ObservableCollection<FavoriteFolderItem> FavoriteFolderItems { get; } = [];
+
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
     public IReadOnlyList<string> HotKeyPresets => GlobalHotKeyHost.AvailablePresets;
+
+    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
+    public string AppVersion => "v0.9.0";
+
+    public int SelectedNavIndex
+    {
+        get => _selectedNavIndex;
+        set
+        {
+            if (_selectedNavIndex != value)
+            {
+                _selectedNavIndex = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsGeneralPage));
+                OnPropertyChanged(nameof(IsAppearancePage));
+                OnPropertyChanged(nameof(IsFavoritesPage));
+                OnPropertyChanged(nameof(IsIntegrationPage));
+                OnPropertyChanged(nameof(IsServicePage));
+            }
+        }
+    }
+
+    public bool IsGeneralPage => _selectedNavIndex == 0;
+    public bool IsAppearancePage => _selectedNavIndex == 1;
+    public bool IsFavoritesPage => _selectedNavIndex == 2;
+    public bool IsIntegrationPage => _selectedNavIndex == 3;
+    public bool IsServicePage => _selectedNavIndex == 4;
+
+    public bool HasFavoriteFolders => FavoriteFolderItems.Count > 0;
+    public bool IsFavoritesEmpty => FavoriteFolderItems.Count == 0;
 
     public string SelectedHotKeyPreset
     {
@@ -148,18 +196,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
-    public string ServiceStatusSummary => _ipcClient.ConnectionState == IpcConnectionState.Connected
-        ? "后台 NTFS 索引已连接 · 实时增量监听中"
-        : "等待后台索引连接 · 当前仅启用本地热表与插件";
+    public bool IsServiceConnected => _ipcClient.ConnectionState == IpcConnectionState.Connected;
+    public bool IsElevatedTaskInstalled => _isElevatedTaskInstalled?.Invoke() ?? false;
+
+    public string ServiceStatusSummary => IsServiceConnected
+        ? "后台 NTFS 索引已连接 · 实时 USN 增量监听中"
+        : "等待后台索引连接 · 当前使用本地热表与插件";
+
+    public string ServiceRailStatus => IsServiceConnected ? "NTFS 索引已就绪" : "索引服务未连接";
 
     public string ElevatedTaskStatusSummary
     {
         get
         {
             if (_isElevatedTaskInstalled is null) return "标准按需启动模式";
-            return _isElevatedTaskInstalled()
-                ? "免重复 UAC 常驻索引任务已启用 (登录自动就绪)"
-                : "尚未安装免重复 UAC 任务 (每次重启需 UAC 授权)";
+            return IsElevatedTaskInstalled
+                ? "已注册免重复 UAC 计划任务 (开机登录自动就绪)"
+                : "尚未安装免重复 UAC 任务 (每次重启需授权一次)";
         }
     }
 
@@ -188,29 +241,49 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         AppSettings s = _getSettings();
 
         Themes.Clear();
+        bool dark = _themeManager.IsDarkMode;
         foreach (ThemeDefinition t in BuiltInThemes.All)
         {
-            Themes.Add(new ThemeChoiceItem(t.Id, t.DisplayName, string.Equals(t.Id, _themeManager.CurrentThemeId, StringComparison.OrdinalIgnoreCase)));
+            ThemePaletteSpec spec = dark ? t.Dark : t.Light;
+            string cardHex = dark ? "#22FFFFFF" : "#FFFFFFFF";
+            Themes.Add(new ThemeChoiceItem(
+                t.Id,
+                t.DisplayName,
+                GetThemeDescription(t.Id),
+                spec.WindowBg,
+                cardHex,
+                spec.Accent,
+                spec.TextPrimary,
+                string.Equals(t.Id, _themeManager.CurrentThemeId, StringComparison.OrdinalIgnoreCase)));
         }
 
         ColorModes.Clear();
         ColorModes.Add(new ColorModeChoiceItem(ThemeColorMode.System, "跟随系统", _themeManager.ColorMode == ThemeColorMode.System));
-        ColorModes.Add(new ColorModeChoiceItem(ThemeColorMode.Light, "浅色", _themeManager.ColorMode == ThemeColorMode.Light));
-        ColorModes.Add(new ColorModeChoiceItem(ThemeColorMode.Dark, "深色", _themeManager.ColorMode == ThemeColorMode.Dark));
+        ColorModes.Add(new ColorModeChoiceItem(ThemeColorMode.Light, "浅色模式", _themeManager.ColorMode == ThemeColorMode.Light));
+        ColorModes.Add(new ColorModeChoiceItem(ThemeColorMode.Dark, "深色模式", _themeManager.ColorMode == ThemeColorMode.Dark));
 
         FavoriteFolders.Clear();
+        FavoriteFolderItems.Clear();
         foreach (string fav in s.FavoriteFolders)
         {
             FavoriteFolders.Add(fav);
+            string name = Path.GetFileName(fav.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(name)) name = fav;
+            FavoriteFolderItems.Add(new FavoriteFolderItem(name, fav));
         }
 
+        OnPropertyChanged(nameof(HasFavoriteFolders));
+        OnPropertyChanged(nameof(IsFavoritesEmpty));
         OnPropertyChanged(nameof(SelectedHotKeyPreset));
         OnPropertyChanged(nameof(EnableDoubleCtrlHotKey));
         OnPropertyChanged(nameof(EnableQuickSwitch));
         OnPropertyChanged(nameof(EnableExplorerDirectTyping));
         OnPropertyChanged(nameof(EnableBlankSpaceDoubleClick));
         OnPropertyChanged(nameof(LaunchAtStartup));
+        OnPropertyChanged(nameof(IsServiceConnected));
+        OnPropertyChanged(nameof(IsElevatedTaskInstalled));
         OnPropertyChanged(nameof(ServiceStatusSummary));
+        OnPropertyChanged(nameof(ServiceRailStatus));
         OnPropertyChanged(nameof(ElevatedTaskStatusSummary));
     }
 
@@ -233,7 +306,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         string raw = (candidatePath ?? NewFavoritePath).Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(raw) || !Directory.Exists(raw))
         {
-            FeedbackMessage = "请输入有效的本地文件夹路径";
+            FeedbackMessage = "请选择或输入有效的本地文件夹路径";
             return;
         }
 
@@ -250,7 +323,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _updateSettings(s with { FavoriteFolders = [.. s.FavoriteFolders, full] });
         NewFavoritePath = string.Empty;
         RefreshAll();
-        FeedbackMessage = $"已收藏 {full}";
+        FeedbackMessage = $"已添加到收藏目录：{full}";
     }
 
     public void RemoveFavoriteFolder(string path)
@@ -261,6 +334,21 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             .ToList();
         _updateSettings(s with { FavoriteFolders = remaining });
         RefreshAll();
+        FeedbackMessage = "已移出收藏目录";
+    }
+
+    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Called from WPF click handlers.")]
+    public void OpenFavoriteFolder(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell launch error.
+        }
     }
 
     public void TriggerReindexNow()
@@ -286,6 +374,30 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             RefreshAll();
         });
     }
+
+    public async Task CopyDiagnosticsAsync()
+    {
+        if (_buildDiagnostics is null) return;
+        try
+        {
+            string report = await _buildDiagnostics().ConfigureAwait(true);
+            Clipboard.SetText(report);
+            FeedbackMessage = "自诊断报告已复制到剪贴板";
+        }
+        catch (Exception ex)
+        {
+            FeedbackMessage = $"复制诊断报告失败：{ex.Message}";
+        }
+    }
+
+    private static string GetThemeDescription(string id) => id switch
+    {
+        "obsidian-fluent" => "碳黑磨砂与冰蓝高亮，高对比均衡之选",
+        "win11-mica" => "柔和云母质感搭配靛蓝主题点缀",
+        "win10-classic" => "经典石墨质感，线条利落信息密度高",
+        "liquid-glass" => "通透液态玻璃与顶部微高光折边",
+        _ => "双色自适应主题"
+    };
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

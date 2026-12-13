@@ -328,7 +328,8 @@ public partial class App : Application, IDisposable
                 {
                     (_, string message) = ElevatedTaskManager.UninstallElevatedTask();
                     report(message);
-                });
+                },
+                () => _viewModel is not null ? _viewModel.BuildDiagnosticReportAsync() : Task.FromResult(string.Empty));
             _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager);
         }
 

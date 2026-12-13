@@ -48,15 +48,11 @@ public partial class ExplorerQuickMenuWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
     }
 
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
-        if (_hwnd != 0)
-        {
-            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
-        }
+        // Layered rounded quick menu draws via DynamicResource brushes.
     }
 
     protected override void OnDeactivated(EventArgs e)
