@@ -144,14 +144,16 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             if (string.IsNullOrEmpty(q))
             {
                 IReadOnlyList<OpenExplorerFolder> open = await _explorerService.GetOpenExplorerFoldersAsync(ct).ConfigureAwait(false);
-                foreach (OpenExplorerFolder f in open)
+                for (int i = 0; i < open.Count; i++)
                 {
+                    OpenExplorerFolder f = open[i];
+                    bool isPrimaryCurrentTab = i == 0 && f.IsActiveTab;
                     items.Add(new QuickSwitchFolderItem(
                         f.Name,
                         f.Path,
                         "已打开的文件夹",
-                        f.IsActiveTab ? "当前 Tab" : "打开",
-                        f.IsActiveTab));
+                        isPrimaryCurrentTab ? "当前 Tab" : "打开",
+                        isPrimaryCurrentTab));
                 }
 
                 HashSet<string> seen = new(open.Select(o => o.Path), StringComparer.OrdinalIgnoreCase);

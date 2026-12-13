@@ -70,4 +70,15 @@ public sealed class Win32PlatformTests
     {
         Assert.Equal(expected, DialogJumpService.ShouldPreserveFilename(input));
     }
+
+    [Theory]
+    [InlineData("41477", true)]
+    [InlineData("1001", false)]
+    [InlineData("1148", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void DialogJumpService_IsAddressBarAutomationId_OnlyAllows41477(string? automationId, bool expected)
+    {
+        Assert.Equal(expected, DialogJumpService.IsAddressBarAutomationId(automationId));
+    }
 }

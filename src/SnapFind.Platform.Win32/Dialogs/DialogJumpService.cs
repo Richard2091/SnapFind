@@ -39,6 +39,9 @@ public sealed class DialogJumpService
         return !text.Contains('\\') && !text.Contains('/');
     }
 
+    public static bool IsAddressBarAutomationId(string? automationId)
+        => string.Equals(automationId, "41477", StringComparison.Ordinal);
+
     public async Task<DialogJumpResult> JumpToDirectoryAsync(
         nint dialogHwnd,
         string targetDir,
@@ -94,39 +97,69 @@ public sealed class DialogJumpService
                 "管理员权限窗口受 UIPI 保护（已复制路径）");
         }
 
-        // Step 0: Find File Name Edit control & preserve user's filename if it contains no path separators.
-        nint fileNameEdit = FindFileNameEditControl(dialogHwnd);
-        string? originalName = null;
-        if (fileNameEdit != 0)
+        nint addressBand = FindFirstDescendantByClass(dialogHwnd, "Address Band Root");
+        bool isModernDialog = addressBand != 0 || FindFirstDescendantByClass(dialogHwnd, "DirectUIHWND") != 0;
+
+        if (isModernDialog)
         {
-            string currentText = Win32Native.GetWindowTextTimeout(fileNameEdit, 80);
+            // Strictly navigate modern IFileDialog via the Address Bar ONLY so File Name Edit (1001/1148)
+            // is never overwritten or submitted with VK_RETURN (which triggers Save/Confirm).
+            _ = DwmBackdropHelper.ForceActivateWindow(dialogHwnd);
+
+            if (TryJumpModernAddressBar(addressBand, targetDir))
+            {
+                return new DialogJumpResult(
+                    DialogJumpStatus.SucceededTier1,
+                    targetDir,
+                    null,
+                    $"已跳转至 {targetDir}");
+            }
+
+            if (TryTier2UiaAddressBarJump(dialogHwnd, targetDir))
+            {
+                return new DialogJumpResult(
+                    DialogJumpStatus.SucceededTier2Uia,
+                    targetDir,
+                    null,
+                    $"已跳转至 {targetDir} (UIA)");
+            }
+
+            _staWorker.RecordDegradation("DIALOG_JUMP_FALLBACK", $"Modern Address Bar jump failed for HWND=0x{dialogHwnd:X}");
+            return new DialogJumpResult(
+                DialogJumpStatus.TimeoutFallbackCopyPath,
+                targetDir,
+                null,
+                "未定位到地址栏，已复制目标路径");
+        }
+
+        // Legacy pre-Vista #32770 fallback (preserves user filename safely)
+        nint legacyEdit = FindLegacyFileNameEditControl(dialogHwnd);
+        string? originalName = null;
+        if (legacyEdit != 0)
+        {
+            string currentText = Win32Native.GetWindowTextTimeout(legacyEdit, 80);
             if (ShouldPreserveFilename(currentText))
             {
                 originalName = currentText;
             }
         }
 
-        // Tier 1: Fast Win32 control message path (< 30 ms typical)
-        if (TryTier1Win32Jump(dialogHwnd, fileNameEdit, targetDir, originalName))
+        if (legacyEdit != 0)
         {
-            return new DialogJumpResult(
-                DialogJumpStatus.SucceededTier1,
-                targetDir,
-                originalName,
-                $"已跳转至 {targetDir}");
+            string navValue = targetDir.EndsWith('\\') ? targetDir : targetDir + "\\";
+            if (SetEditAndSubmit(legacyEdit, navValue))
+            {
+                WaitForLegacyNavigationCompletion(legacyEdit, navValue);
+                RestoreOriginalFilename(legacyEdit, originalName);
+                return new DialogJumpResult(
+                    DialogJumpStatus.SucceededTier1,
+                    targetDir,
+                    originalName,
+                    $"已跳转至 {targetDir}");
+            }
         }
 
-        // Tier 2: UI Automation ValuePattern fallback (< 400 ms)
-        if (TryTier2UiaJump(dialogHwnd, fileNameEdit, targetDir, originalName))
-        {
-            return new DialogJumpResult(
-                DialogJumpStatus.SucceededTier2Uia,
-                targetDir,
-                originalName,
-                $"已跳转至 {targetDir} (UIA)");
-        }
-
-        _staWorker.RecordDegradation("DIALOG_JUMP_FALLBACK", $"Tier 1 & 2 failed for HWND=0x{dialogHwnd:X}");
+        _staWorker.RecordDegradation("DIALOG_JUMP_FALLBACK", $"Legacy #32770 jump failed for HWND=0x{dialogHwnd:X}");
         return new DialogJumpResult(
             DialogJumpStatus.TimeoutFallbackCopyPath,
             targetDir,
@@ -134,32 +167,78 @@ public sealed class DialogJumpService
             "当前窗口不支持自动跳转（已复制路径）");
     }
 
-    private static bool TryTier1Win32Jump(nint dialogHwnd, nint fileNameEdit, string targetDir, string? originalName)
+    private static bool TryJumpModernAddressBar(nint addressBand, string targetDir)
     {
-        // Prefer Address Bar Edit when available so "Select Folder" (FOS_PICKFOLDERS) never closes prematurely.
-        nint addressEdit = FindAddressBarEdit(dialogHwnd);
-        if (addressEdit != 0 && SetEditAndSubmit(addressEdit, targetDir))
+        if (addressBand == 0)
         {
-            WaitForNavigationCompletion(addressEdit, fileNameEdit, targetDir);
-            RestoreOriginalFilename(fileNameEdit, originalName);
-            return true;
+            return false;
         }
 
-        if (fileNameEdit != 0)
+        nint addrEdit = FindFirstDescendantByClass(addressBand, "Edit");
+        if (addrEdit == 0 || !Win32Native.IsWindowVisible(addrEdit))
         {
-            string navValue = targetDir.EndsWith('\\') ? targetDir : targetDir + "\\";
-            if (SetEditAndSubmit(fileNameEdit, navValue))
+            // Activate Breadcrumb bar into editable mode by clicking its right-hand empty region.
+            nint breadcrumbParent = FindFirstDescendantByClass(addressBand, "Breadcrumb Parent");
+            nint toolbarRoot = breadcrumbParent != 0 ? breadcrumbParent : addressBand;
+            nint toolbar = FindFirstDescendantByClass(toolbarRoot, "ToolbarWindow32");
+
+            if (toolbar != 0 && Win32Native.GetWindowRect(toolbar, out Win32Native.Rect rc))
             {
-                WaitForNavigationCompletion(0, fileNameEdit, navValue);
-                RestoreOriginalFilename(fileNameEdit, originalName);
-                return true;
+                int width = Math.Max(16, rc.Right - rc.Left);
+                int height = Math.Max(16, rc.Bottom - rc.Top);
+                int clickX = Math.Max(4, width - 12);
+                int clickY = Math.Max(4, height / 2);
+                nint lParam = (clickY << 16) | (clickX & 0xFFFF);
+
+                _ = Win32Native.PostMessageW(toolbar, Win32Native.WmLButtonDown, Win32Native.MkLButton, lParam);
+                _ = Win32Native.PostMessageW(toolbar, Win32Native.WmLButtonUp, 0, lParam);
+
+                for (int i = 0; i < 24; i++)
+                {
+                    Thread.Sleep(5);
+                    addrEdit = FindFirstDescendantByClass(addressBand, "Edit");
+                    if (addrEdit != 0 && Win32Native.IsWindowVisible(addrEdit))
+                    {
+                        break;
+                    }
+                }
             }
         }
 
-        return false;
+        if (addrEdit == 0 || !Win32Native.IsWindowVisible(addrEdit))
+        {
+            return false;
+        }
+
+        nint res = Win32Native.SendMessageTimeoutW(
+            addrEdit,
+            Win32Native.WmSetText,
+            0,
+            targetDir,
+            Win32Native.SmtoAbortIfHung,
+            120,
+            out _);
+        if (res == 0)
+        {
+            return false;
+        }
+
+        _ = Win32Native.PostMessageW(addrEdit, Win32Native.WmKeyDown, Win32Native.VkReturn, 0x001C0001);
+        _ = Win32Native.PostMessageW(addrEdit, Win32Native.WmKeyUp, Win32Native.VkReturn, unchecked((nint)0xC01C0001u));
+
+        for (int i = 0; i < 15; i++)
+        {
+            Thread.Sleep(10);
+            if (!Win32Native.IsWindowVisible(addrEdit))
+            {
+                break;
+            }
+        }
+
+        return true;
     }
 
-    private static bool TryTier2UiaJump(nint dialogHwnd, nint fileNameEdit, string targetDir, string? originalName)
+    private static bool TryTier2UiaAddressBarJump(nint dialogHwnd, string targetDir)
     {
         try
         {
@@ -168,37 +247,44 @@ public sealed class DialogJumpService
 
             var editCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit);
             AutomationElementCollection edits = root.FindAll(TreeScope.Descendants, editCond);
-            AutomationElement? targetEdit = null;
+            AutomationElement? addressElement = null;
 
             foreach (AutomationElement el in edits)
             {
                 string autoId = el.Current.AutomationId ?? string.Empty;
-                // IFileDialog Address Bar or classic File Name Edit (1148 / 1001)
-                if (autoId is "41477" or "1001" or "1148")
+                if (IsAddressBarAutomationId(autoId))
                 {
-                    targetEdit = el;
+                    addressElement = el;
                     break;
                 }
             }
 
-            targetEdit ??= edits.Count > 0 ? edits[0] : null;
-            if (targetEdit is null) return false;
+            if (addressElement is null)
+            {
+                return false;
+            }
 
-            if (targetEdit.TryGetCurrentPattern(ValuePattern.Pattern, out object patternObj) &&
+            if (addressElement.TryGetCurrentPattern(ValuePattern.Pattern, out object patternObj) &&
                 patternObj is ValuePattern vp &&
                 !vp.Current.IsReadOnly)
             {
-                string navValue = targetDir.EndsWith('\\') ? targetDir : targetDir + "\\";
-                vp.SetValue(navValue);
-                nint hwnd = new(targetEdit.Current.NativeWindowHandle);
+                vp.SetValue(targetDir);
+                nint hwnd = new(addressElement.Current.NativeWindowHandle);
                 if (hwnd != 0)
                 {
-                    _ = Win32Native.PostMessageW(hwnd, Win32Native.WmKeyDown, Win32Native.VkReturn, 0);
-                    _ = Win32Native.PostMessageW(hwnd, Win32Native.WmKeyUp, Win32Native.VkReturn, 0);
+                    _ = Win32Native.PostMessageW(hwnd, Win32Native.WmKeyDown, Win32Native.VkReturn, 0x001C0001);
+                    _ = Win32Native.PostMessageW(hwnd, Win32Native.WmKeyUp, Win32Native.VkReturn, unchecked((nint)0xC01C0001u));
                 }
 
-                WaitForNavigationCompletion(0, fileNameEdit, navValue);
-                RestoreOriginalFilename(fileNameEdit, originalName);
+                for (int i = 0; i < 15; i++)
+                {
+                    Thread.Sleep(10);
+                    if (hwnd != 0 && !Win32Native.IsWindowVisible(hwnd))
+                    {
+                        break;
+                    }
+                }
+
                 return true;
             }
 
@@ -222,12 +308,12 @@ public sealed class DialogJumpService
             out _);
         if (res == 0) return false;
 
-        _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyDown, Win32Native.VkReturn, 0);
-        _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyUp, Win32Native.VkReturn, 0);
+        _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyDown, Win32Native.VkReturn, 0x001C0001);
+        _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyUp, Win32Native.VkReturn, unchecked((nint)0xC01C0001u));
         return true;
     }
 
-    private static void WaitForNavigationCompletion(nint addressEdit, nint fileNameEdit, string submittedValue)
+    private static void WaitForLegacyNavigationCompletion(nint fileNameEdit, string submittedValue)
     {
         for (int i = 0; i < 15; i++)
         {
@@ -236,16 +322,6 @@ public sealed class DialogJumpService
             {
                 string fnText = Win32Native.GetWindowTextTimeout(fileNameEdit, 40);
                 if (!string.Equals(fnText, submittedValue, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
-            }
-
-            if (addressEdit != 0)
-            {
-                string addrText = Win32Native.GetWindowTextTimeout(addressEdit, 40);
-                if (!string.IsNullOrWhiteSpace(addrText) &&
-                    addrText.Contains(submittedValue.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 {
                     return;
                 }
@@ -268,7 +344,7 @@ public sealed class DialogJumpService
         }
     }
 
-    private static nint FindFileNameEditControl(nint dialogHwnd)
+    private static nint FindLegacyFileNameEditControl(nint dialogHwnd)
     {
         nint comboEx = Win32Native.FindWindowExW(dialogHwnd, 0, "ComboBoxEx32", null);
         if (comboEx != 0)
@@ -284,23 +360,41 @@ public sealed class DialogJumpService
         return Win32Native.FindWindowExW(dialogHwnd, 0, "Edit", null);
     }
 
-    private static nint FindAddressBarEdit(nint dialogHwnd)
+    private static nint FindFirstDescendantByClass(nint rootHwnd, string className)
     {
-        nint worker = Win32Native.FindWindowExW(dialogHwnd, 0, "WorkerW", null);
-        if (worker == 0) return 0;
+        if (rootHwnd == 0)
+        {
+            return 0;
+        }
 
-        nint rebar = Win32Native.FindWindowExW(worker, 0, "ReBarWindow32", null);
-        if (rebar == 0) return 0;
+        foreach (nint child in EnumerateDescendantWindows(rootHwnd))
+        {
+            if (string.Equals(Win32Native.GetWindowClassName(child), className, StringComparison.Ordinal))
+            {
+                return child;
+            }
+        }
 
-        nint addressBand = Win32Native.FindWindowExW(rebar, 0, "Address Band Root", null);
-        if (addressBand == 0) return 0;
+        return 0;
+    }
 
-        nint progress = Win32Native.FindWindowExW(addressBand, 0, "msctls_progress32", null);
-        nint searchRoot = progress != 0 ? progress : addressBand;
-        nint combo = Win32Native.FindWindowExW(searchRoot, 0, "ComboBoxEx32", null);
-        if (combo == 0) return 0;
+    private static List<nint> EnumerateDescendantWindows(nint rootHwnd)
+    {
+        var results = new List<nint>(32);
+        if (rootHwnd == 0)
+        {
+            return results;
+        }
 
-        nint innerCombo = Win32Native.FindWindowExW(combo, 0, "ComboBox", null);
-        return innerCombo != 0 ? Win32Native.FindWindowExW(innerCombo, 0, "Edit", null) : 0;
+        _ = Win32Native.EnumChildWindows(
+            rootHwnd,
+            (hwnd, _) =>
+            {
+                results.Add(hwnd);
+                return true;
+            },
+            0);
+
+        return results;
     }
 }

@@ -122,6 +122,11 @@ public partial class QuickSwitchSidebarWindow : Window
     {
         if (FolderList.SelectedItem is QuickSwitchFolderItem)
         {
+            if (_hwnd != 0)
+            {
+                DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
+            }
+
             _ = _vm.JumpSelectedAsync();
         }
     }
