@@ -9,26 +9,39 @@ public sealed record FileDialogInfo(
     bool IsElevated);
 
 /// <summary>
-/// Zero-polling event-driven #32770 file dialog tracker via SetWinEventHook + 50 ms debounce on STA worker.
+/// Event-driven #32770 file dialog tracker using SetWinEventHook (WINEVENT_OUTOFCONTEXT)
+/// pumped on a dedicated Win32 message-loop thread for instant (&lt; 20 ms) detection.
 /// </summary>
 public sealed class FileDialogTracker : IDisposable
 {
-    private readonly StaWorkerQueue _staWorker;
+    private const int LocationThrottleMs = 16;
+    private const int PendingDialogRetryMs = 35;
+
     private readonly HashSet<nint> _ownedHwnds = [];
-    private readonly Lock _debounceLock = new();
+    private readonly Lock _stateLock = new();
     private readonly List<nint> _hookHandles = [];
     private Win32Native.WinEventDelegate? _winEventDelegate;
-    private Timer? _debounceTimer;
+    private Thread? _hookThread;
+    private uint _hookThreadId;
+    private Timer? _retryTimer;
     private FileDialogInfo? _currentDialog;
-    private nint _pendingEventHwnd;
-    private bool _disposed;
+    private long _lastLocationTickMs;
+    private volatile bool _disposed;
 
-    public FileDialogTracker(StaWorkerQueue staWorker)
+    public FileDialogTracker(StaWorkerQueue? _ = null)
     {
-        _staWorker = staWorker;
     }
 
-    public FileDialogInfo? CurrentDialog => _currentDialog;
+    public FileDialogInfo? CurrentDialog
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _currentDialog;
+            }
+        }
+    }
 
     public event Action<FileDialogInfo?>? ActiveDialogChanged;
     public event Action<FileDialogInfo>? DialogBoundsChanged;
@@ -37,44 +50,90 @@ public sealed class FileDialogTracker : IDisposable
     {
         if (hwnd != 0)
         {
-            lock (_debounceLock)
+            lock (_stateLock)
             {
                 _ownedHwnds.Add(hwnd);
             }
         }
     }
 
+    public static bool ShouldReactToWinEvent(
+        uint eventType,
+        nint eventHwnd,
+        nint currentDialogHwnd,
+        bool isOwnedWindow,
+        bool isEventClassDialog)
+    {
+        return eventType switch
+        {
+            Win32Native.EventSystemForeground => !isOwnedWindow,
+            Win32Native.EventObjectDestroy => currentDialogHwnd != 0 && eventHwnd == currentDialogHwnd,
+            Win32Native.EventObjectLocationChange => currentDialogHwnd != 0 && eventHwnd == currentDialogHwnd,
+            Win32Native.EventObjectShow => isEventClassDialog || (currentDialogHwnd != 0 && eventHwnd == currentDialogHwnd),
+            _ => false
+        };
+    }
+
     public void Start()
     {
-        if (_hookHandles.Count > 0) return;
+        if (_disposed || _hookThread is not null) return;
+
+        _hookThread = new Thread(RunMessageLoop)
+        {
+            Name = "SnapFind.WinEventHook",
+            IsBackground = true
+        };
+        _hookThread.Start();
+    }
+
+    private void RunMessageLoop()
+    {
+        _hookThreadId = Win32Native.GetCurrentThreadId();
+        if (_disposed)
+        {
+            return;
+        }
 
         _winEventDelegate = OnWinEvent;
-        _ = _staWorker.InvokeAsync(() =>
-        {
-            uint[] events =
-            [
-                Win32Native.EventSystemForeground,
-                Win32Native.EventObjectCreate,
-                Win32Native.EventObjectDestroy,
-                Win32Native.EventObjectLocationChange
-            ];
+        uint[] events =
+        [
+            Win32Native.EventSystemForeground,
+            Win32Native.EventObjectShow,
+            Win32Native.EventObjectDestroy,
+            Win32Native.EventObjectLocationChange
+        ];
 
-            foreach (uint evt in events)
+        foreach (uint evt in events)
+        {
+            nint hook = Win32Native.SetWinEventHook(
+                evt,
+                evt,
+                0,
+                _winEventDelegate,
+                0,
+                0,
+                Win32Native.WineventOutOfContext);
+            if (hook != 0)
             {
-                nint hook = Win32Native.SetWinEventHook(
-                    evt,
-                    evt,
-                    0,
-                    _winEventDelegate!,
-                    0,
-                    0,
-                    Win32Native.WineventOutOfContext);
-                if (hook != 0)
-                {
-                    _hookHandles.Add(hook);
-                }
+                _hookHandles.Add(hook);
             }
-        }, TimeSpan.FromSeconds(1), "FileDialogTracker.Start");
+        }
+
+        // Probe immediately in case a #32770 file dialog is already in the foreground at startup.
+        EvaluateForegroundNow();
+
+        while (!_disposed && Win32Native.GetMessageW(out Win32Native.Msg msg, 0, 0, 0) > 0)
+        {
+            _ = Win32Native.TranslateMessage(in msg);
+            _ = Win32Native.DispatchMessageW(in msg);
+        }
+
+        foreach (nint hook in _hookHandles)
+        {
+            _ = Win32Native.UnhookWinEvent(hook);
+        }
+
+        _hookHandles.Clear();
     }
 
     private void OnWinEvent(
@@ -86,80 +145,162 @@ public sealed class FileDialogTracker : IDisposable
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed || idObject != 0 || hwnd == 0) return;
+        if (_disposed || idObject != 0 || hwnd == 0)
+        {
+            return;
+        }
+
+        nint currentDialogHwnd;
+        bool isOwnedWindow;
+        lock (_stateLock)
+        {
+            currentDialogHwnd = _currentDialog?.Hwnd ?? 0;
+            isOwnedWindow = _ownedHwnds.Contains(hwnd);
+        }
+
+        bool isEventClassDialog = eventType == Win32Native.EventObjectShow &&
+                                  string.Equals(Win32Native.GetWindowClassName(hwnd), "#32770", StringComparison.Ordinal);
+
+        if (!ShouldReactToWinEvent(eventType, hwnd, currentDialogHwnd, isOwnedWindow, isEventClassDialog))
+        {
+            return;
+        }
 
         if (eventType == Win32Native.EventObjectLocationChange)
         {
-            FileDialogInfo? cur = _currentDialog;
-            if (cur is null || cur.Hwnd != hwnd)
+            HandleLocationChange(hwnd);
+            return;
+        }
+
+        EvaluateForegroundNow();
+    }
+
+    private void HandleLocationChange(nint hwnd)
+    {
+        long now = Environment.TickCount64;
+        if (now - Volatile.Read(ref _lastLocationTickMs) < LocationThrottleMs)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _lastLocationTickMs, now);
+
+        FileDialogInfo? cur;
+        lock (_stateLock)
+        {
+            cur = _currentDialog;
+        }
+
+        if (cur is null || cur.Hwnd != hwnd)
+        {
+            return;
+        }
+
+        FileDialogInfo? updated = InspectDialogBounds(cur.Hwnd, cur.IsElevated);
+        if (updated is null)
+        {
+            return;
+        }
+
+        bool changed = false;
+        lock (_stateLock)
+        {
+            if (_currentDialog is { } latest && latest.Hwnd == updated.Hwnd && latest.DockBounds != updated.DockBounds)
             {
-                return;
+                _currentDialog = updated;
+                changed = true;
             }
         }
 
-        lock (_debounceLock)
+        if (changed)
         {
-            if (_ownedHwnds.Contains(hwnd) && eventType == Win32Native.EventSystemForeground)
+            ThreadPool.QueueUserWorkItem(static state =>
             {
-                // Keep sidebar visible when user clicks into the sidebar's own search box!
-                return;
-            }
-
-            _pendingEventHwnd = hwnd;
-            _debounceTimer ??= new Timer(_ => _ = EvaluateForegroundAsync(), null, Timeout.Infinite, Timeout.Infinite);
-            _debounceTimer.Change(50, Timeout.Infinite);
+                (FileDialogTracker tracker, FileDialogInfo info) = ((FileDialogTracker, FileDialogInfo))state!;
+                if (!tracker._disposed)
+                {
+                    tracker.DialogBoundsChanged?.Invoke(info);
+                }
+            }, (this, updated));
         }
     }
 
-    private async Task EvaluateForegroundAsync()
+    private void EvaluateForegroundNow()
     {
         if (_disposed) return;
 
-        try
-        {
-            FileDialogInfo? evaluated = await _staWorker.InvokeAsync(
-                EvaluateForegroundSta,
-                StaWorkerQueue.DefaultTimeout,
-                "FileDialogTracker.Evaluate").ConfigureAwait(false);
+        nint fgHwnd = Win32Native.GetForegroundWindow();
+        FileDialogInfo? evaluated = EvaluateWindowInfo(fgHwnd, out bool pendingDialogNotReady);
 
+        if (pendingDialogNotReady)
+        {
+            SchedulePendingDialogRetry();
+        }
+
+        FileDialogInfo? notifyActive = null;
+        bool shouldNotifyActive = false;
+        FileDialogInfo? notifyBounds = null;
+
+        lock (_stateLock)
+        {
             FileDialogInfo? prev = _currentDialog;
             if (evaluated is null)
             {
                 if (prev is not null)
                 {
                     _currentDialog = null;
-                    ActiveDialogChanged?.Invoke(null);
+                    notifyActive = null;
+                    shouldNotifyActive = true;
                 }
-
-                return;
             }
-
-            _currentDialog = evaluated;
-            if (prev is null || prev.Hwnd != evaluated.Hwnd)
+            else
             {
-                ActiveDialogChanged?.Invoke(evaluated);
-            }
-            else if (prev.DockBounds != evaluated.DockBounds)
-            {
-                DialogBoundsChanged?.Invoke(evaluated);
+                _currentDialog = evaluated;
+                if (prev is null || prev.Hwnd != evaluated.Hwnd)
+                {
+                    notifyActive = evaluated;
+                    shouldNotifyActive = true;
+                }
+                else if (prev.DockBounds != evaluated.DockBounds)
+                {
+                    notifyBounds = evaluated;
+                }
             }
         }
-        catch
+
+        if (shouldNotifyActive)
         {
-            // Timed out safely; do not hang target window.
+            ThreadPool.QueueUserWorkItem(static state =>
+            {
+                (FileDialogTracker tracker, FileDialogInfo? info) = ((FileDialogTracker, FileDialogInfo?))state!;
+                if (!tracker._disposed)
+                {
+                    tracker.ActiveDialogChanged?.Invoke(info);
+                }
+            }, (this, notifyActive));
+        }
+        else if (notifyBounds is not null)
+        {
+            ThreadPool.QueueUserWorkItem(static state =>
+            {
+                (FileDialogTracker tracker, FileDialogInfo info) = ((FileDialogTracker, FileDialogInfo))state!;
+                if (!tracker._disposed)
+                {
+                    tracker.DialogBoundsChanged?.Invoke(info);
+                }
+            }, (this, notifyBounds));
         }
     }
 
-    private FileDialogInfo? EvaluateForegroundSta()
+    private FileDialogInfo? EvaluateWindowInfo(nint fgHwnd, out bool pendingDialogNotReady)
     {
-        nint fgHwnd = Win32Native.GetForegroundWindow();
+        pendingDialogNotReady = false;
         if (fgHwnd == 0) return null;
 
-        lock (_debounceLock)
+        lock (_stateLock)
         {
             if (_ownedHwnds.Contains(fgHwnd))
             {
-                // User focused the SnapFind Quick Switch sidebar itself; keep current dialog alive if still valid.
                 if (_currentDialog is { } existing && Win32Native.IsWindow(existing.Hwnd) && Win32Native.IsWindowVisible(existing.Hwnd))
                 {
                     return InspectDialogBounds(existing.Hwnd, existing.IsElevated);
@@ -171,11 +312,28 @@ public sealed class FileDialogTracker : IDisposable
 
         if (!IsFileDialogWindow(fgHwnd))
         {
+            // A #32770 window may receive foreground briefly before its DirectUIHWND / SHELLDLL_DefView child is ready.
+            if (Win32Native.IsWindowVisible(fgHwnd) &&
+                string.Equals(Win32Native.GetWindowClassName(fgHwnd), "#32770", StringComparison.Ordinal))
+            {
+                pendingDialogNotReady = true;
+            }
+
             return null;
         }
 
         bool elevated = Win32Native.IsProcessElevated(fgHwnd);
         return InspectDialogBounds(fgHwnd, elevated);
+    }
+
+    private void SchedulePendingDialogRetry()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+            _retryTimer ??= new Timer(_ => EvaluateForegroundNow(), null, Timeout.Infinite, Timeout.Infinite);
+            _retryTimer.Change(PendingDialogRetryMs, Timeout.Infinite);
+        }
     }
 
     public static bool IsFileDialogWindow(nint hwnd)
@@ -260,27 +418,19 @@ public sealed class FileDialogTracker : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _debounceTimer?.Dispose();
 
-        nint[] handles = [.. _hookHandles];
-        _hookHandles.Clear();
-
-        if (handles.Length > 0)
+        lock (_stateLock)
         {
-            try
-            {
-                _ = _staWorker.InvokeAsync(() =>
-                {
-                    foreach (nint h in handles)
-                    {
-                        _ = Win32Native.UnhookWinEvent(h);
-                    }
-                }, TimeSpan.FromMilliseconds(250), "FileDialogTracker.Unhook");
-            }
-            catch
-            {
-                // Ignore during shutdown.
-            }
+            _retryTimer?.Dispose();
+            _retryTimer = null;
         }
+
+        if (_hookThreadId != 0)
+        {
+            _ = Win32Native.PostThreadMessageW(_hookThreadId, Win32Native.WmQuit, 0, 0);
+        }
+
+        _hookThread?.Join(TimeSpan.FromMilliseconds(300));
+        _hookThread = null;
     }
 }

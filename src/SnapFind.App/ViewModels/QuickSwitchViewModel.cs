@@ -28,6 +28,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     private readonly SnapFindIpcClient _ipcClient;
 
     private CancellationTokenSource? _searchCts;
+    private IReadOnlyList<OpenExplorerFolder> _cachedOpenFolders = [];
     private nint _targetDialogHwnd;
     private string _queryText = string.Empty;
     private QuickSwitchFolderItem? _selectedItem;
@@ -119,13 +120,22 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public async Task AttachToDialogAsync(FileDialogInfo info)
+    public void BeginAttachToDialog(FileDialogInfo info)
     {
         _targetDialogHwnd = info.Hwnd;
         _queryText = string.Empty;
         OnPropertyChanged(nameof(QueryText));
         IsElevatedWarning = info.IsElevated;
         ShowToast = false;
+
+        // Render cached open Explorer tabs + hot folders on frame 0 without waiting for COM IShellWindows.
+        List<QuickSwitchFolderItem> immediate = BuildDefaultFolderItems(_cachedOpenFolders);
+        ApplyFoldersIfChanged(immediate);
+    }
+
+    public async Task AttachToDialogAsync(FileDialogInfo info)
+    {
+        BeginAttachToDialog(info);
         await RefreshFoldersAsync().ConfigureAwait(true);
     }
 
@@ -144,33 +154,10 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             if (string.IsNullOrEmpty(q))
             {
                 IReadOnlyList<OpenExplorerFolder> open = await _explorerService.GetOpenExplorerFoldersAsync(ct).ConfigureAwait(false);
-                for (int i = 0; i < open.Count; i++)
-                {
-                    OpenExplorerFolder f = open[i];
-                    bool isPrimaryCurrentTab = i == 0 && f.IsActiveTab;
-                    items.Add(new QuickSwitchFolderItem(
-                        f.Name,
-                        f.Path,
-                        "已打开的文件夹",
-                        isPrimaryCurrentTab ? "当前 Tab" : "打开",
-                        isPrimaryCurrentTab));
-                }
+                if (ct.IsCancellationRequested) return;
 
-                HashSet<string> seen = new(open.Select(o => o.Path), StringComparer.OrdinalIgnoreCase);
-                foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 20))
-                {
-                    if (hot.Entry.IsDir &&
-                        FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) &&
-                        seen.Add(hot.Entry.ItemKey))
-                    {
-                        items.Add(new QuickSwitchFolderItem(
-                            hot.Entry.Title,
-                            hot.Entry.ItemKey,
-                            "最近 / 常用",
-                            string.Empty,
-                            false));
-                    }
-                }
+                _cachedOpenFolders = open;
+                items = BuildDefaultFolderItems(open);
             }
             else
             {
@@ -215,18 +202,75 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             _ = _dispatcher.InvokeAsync(() =>
             {
                 if (ct.IsCancellationRequested) return;
-                Folders.Clear();
-                foreach (QuickSwitchFolderItem item in items)
-                {
-                    Folders.Add(item);
-                }
-
-                SelectedItem = Folders.Count > 0 ? Folders[0] : null;
+                ApplyFoldersIfChanged(items);
             });
         }
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private List<QuickSwitchFolderItem> BuildDefaultFolderItems(IReadOnlyList<OpenExplorerFolder> open)
+    {
+        var items = new List<QuickSwitchFolderItem>(open.Count + 20);
+        for (int i = 0; i < open.Count; i++)
+        {
+            OpenExplorerFolder f = open[i];
+            bool isPrimaryCurrentTab = i == 0 && f.IsActiveTab;
+            items.Add(new QuickSwitchFolderItem(
+                f.Name,
+                f.Path,
+                "已打开的文件夹",
+                isPrimaryCurrentTab ? "当前 Tab" : "打开",
+                isPrimaryCurrentTab));
+        }
+
+        var seen = new HashSet<string>(open.Select(o => o.Path), StringComparer.OrdinalIgnoreCase);
+        foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 20))
+        {
+            if (hot.Entry.IsDir &&
+                FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) &&
+                seen.Add(hot.Entry.ItemKey))
+            {
+                items.Add(new QuickSwitchFolderItem(
+                    hot.Entry.Title,
+                    hot.Entry.ItemKey,
+                    "最近 / 常用",
+                    string.Empty,
+                    false));
+            }
+        }
+
+        return items;
+    }
+
+    private void ApplyFoldersIfChanged(List<QuickSwitchFolderItem> nextItems)
+    {
+        if (Folders.Count == nextItems.Count)
+        {
+            bool identical = true;
+            for (int i = 0; i < nextItems.Count; i++)
+            {
+                if (Folders[i] != nextItems[i])
+                {
+                    identical = false;
+                    break;
+                }
+            }
+
+            if (identical)
+            {
+                return;
+            }
+        }
+
+        Folders.Clear();
+        foreach (QuickSwitchFolderItem item in nextItems)
+        {
+            Folders.Add(item);
+        }
+
+        SelectedItem = Folders.Count > 0 ? Folders[0] : null;
     }
 
     public async Task JumpSelectedAsync()

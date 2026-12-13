@@ -81,4 +81,45 @@ public sealed class Win32PlatformTests
     {
         Assert.Equal(expected, DialogJumpService.IsAddressBarAutomationId(automationId));
     }
+
+    [Theory]
+    [InlineData(0x0003u, 100, 200, false, false, true)]  // EVENT_SYSTEM_FOREGROUND
+    [InlineData(0x0003u, 999, 200, true, false, false)]  // Foreground on SnapFind's own sidebar
+    [InlineData(0x8001u, 100, 200, false, false, false)] // EVENT_OBJECT_DESTROY unrelated HWND
+    [InlineData(0x8001u, 200, 200, false, false, true)]  // EVENT_OBJECT_DESTROY active dialog
+    [InlineData(0x800Bu, 100, 200, false, false, false)] // EVENT_OBJECT_LOCATIONCHANGE unrelated HWND
+    [InlineData(0x800Bu, 200, 200, false, false, true)]  // EVENT_OBJECT_LOCATIONCHANGE active dialog
+    [InlineData(0x8002u, 100, 200, false, false, false)] // EVENT_OBJECT_SHOW non-#32770
+    [InlineData(0x8002u, 100, 200, false, true, true)]   // EVENT_OBJECT_SHOW #32770
+    [InlineData(0x8002u, 200, 200, false, false, true)]  // EVENT_OBJECT_SHOW active dialog
+    public void FileDialogTracker_ShouldReactToWinEvent_FiltersNoiseAndTracksDialog(
+        uint eventType,
+        long eventHwnd,
+        long currentDialogHwnd,
+        bool isOwnedWindow,
+        bool isEventClassDialog,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            FileDialogTracker.ShouldReactToWinEvent(
+                eventType,
+                (nint)eventHwnd,
+                (nint)currentDialogHwnd,
+                isOwnedWindow,
+                isEventClassDialog));
+    }
+
+    [Fact]
+    public async Task FileDialogTracker_StartAndDispose_CompletesCleanlyWithinTimeout()
+    {
+        var tracker = new FileDialogTracker();
+        tracker.Start();
+        await Task.Delay(30);
+
+        Task disposeTask = Task.Run(tracker.Dispose);
+        Task completed = await Task.WhenAny(disposeTask, Task.Delay(1000));
+        Assert.Same(disposeTask, completed);
+        await disposeTask;
+    }
 }

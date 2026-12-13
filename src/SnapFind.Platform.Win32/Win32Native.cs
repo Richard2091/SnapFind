@@ -59,6 +59,7 @@ internal static unsafe partial class Win32Native
     public const uint EventSystemForeground = 0x0003;
     public const uint EventObjectCreate = 0x8000;
     public const uint EventObjectDestroy = 0x8001;
+    public const uint EventObjectShow = 0x8002;
     public const uint EventObjectLocationChange = 0x800B;
     public const uint WineventOutOfContext = 0x0000;
 

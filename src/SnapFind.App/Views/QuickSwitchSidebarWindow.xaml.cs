@@ -62,10 +62,10 @@ public partial class QuickSwitchSidebarWindow : Window
         }
     }
 
-    public async Task ShowForDialogAsync(FileDialogInfo info)
+    public void ShowForDialog(FileDialogInfo info)
     {
         ApplyDockBounds(info.DockBounds);
-        await _vm.AttachToDialogAsync(info).ConfigureAwait(true);
+        _vm.BeginAttachToDialog(info);
 
         if (!IsVisible)
         {
@@ -76,6 +76,14 @@ public partial class QuickSwitchSidebarWindow : Window
         {
             DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
         }
+
+        _ = _vm.RefreshFoldersAsync();
+    }
+
+    public Task ShowForDialogAsync(FileDialogInfo info)
+    {
+        ShowForDialog(info);
+        return Task.CompletedTask;
     }
 
     public void UpdateBounds(FileDialogInfo info)

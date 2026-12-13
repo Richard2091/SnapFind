@@ -170,7 +170,7 @@ public partial class App : Application, IDisposable
     {
         _inputHooks?.SetActiveFileDialogHwnd(info?.Hwnd ?? 0);
 
-        _ = Dispatcher.InvokeAsync(async () =>
+        _ = Dispatcher.InvokeAsync(() =>
         {
             if (_qsSidebar is null) return;
 
@@ -184,7 +184,7 @@ public partial class App : Application, IDisposable
                 return;
             }
 
-            await _qsSidebar.ShowForDialogAsync(info).ConfigureAwait(true);
+            _qsSidebar.ShowForDialog(info);
             _dialogTracker?.RegisterOwnedWindow(_qsSidebar.WindowHwnd);
         });
     }
