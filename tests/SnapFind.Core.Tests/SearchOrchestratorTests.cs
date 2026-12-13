@@ -1,0 +1,145 @@
+using SnapFind.Core.Frecency;
+using SnapFind.Core.Ipc;
+using SnapFind.Core.Search;
+using SnapFind.Engine;
+using SnapFind.Plugins.Calc;
+using SnapFind.Plugins.SystemCommands;
+using SnapFind.PluginSdk;
+using SnapFind.Service;
+using Xunit;
+
+namespace SnapFind.Core.Tests;
+
+public sealed class SearchOrchestratorTests
+{
+    private sealed class FaultyPlugin : ISnapFindPlugin
+    {
+        public int Calls { get; private set; }
+        public PluginMetadata Metadata { get; } = new("test.faulty", "Faulty", new Version(1, 0, 0), []);
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<SearchResultItem>> QueryAsync(SearchQuery query, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("Boom");
+        }
+        public Task<IReadOnlyList<ContextAction>> GetActionsAsync(SearchResultItem item, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<ContextAction>>([]);
+        public Task ExecuteAsync(SearchResultItem item, ContextAction? action, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ProgressiveSearch_EmitsBatch1Immediately_AndFusesFrecencyWithBackend()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"SnapFind_Orch_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "frecency.db");
+        string pipeName = $"SnapFind.Orch.{Guid.NewGuid():N}";
+
+        try
+        {
+            await using var frecency = new FrecencyStore(dbPath);
+            await frecency.InitializeAsync();
+
+            // Record user's favorite README.md in Frecency hot table so it outranks backend hits.
+            const string favPath = @"D:\MySecretFav\README.md";
+            for (int i = 0; i < 4; i++)
+            {
+                await frecency.RecordLaunchAsync(favPath, "README.md", @"D:\MySecretFav", false);
+            }
+
+            var engine = new MockIndexEngine(simulatedDelay: TimeSpan.FromMilliseconds(45));
+            await using var host = new PipeServerHost(pipeName, standalone: true, engine);
+            var first = host.CreateListeningInstance();
+            using var hostCts = new CancellationTokenSource();
+            Task serverTask = host.RunAsync(first, hostCts.Token);
+
+            await using var client = new SnapFindIpcClient(pipeName);
+            await client.ConnectAsync(TimeSpan.FromSeconds(3));
+
+            var orchestrator = new SearchOrchestrator(
+                frecency,
+                client,
+                [new CalcPlugin(), new SystemCommandsPlugin()]);
+
+            List<SearchBatchResult> batches = [];
+            await orchestrator.SearchProgressiveAsync("readme", b => batches.Add(b), CancellationToken.None);
+
+            Assert.True(batches.Count >= 2);
+            Assert.Equal(1, batches[0].BatchNumber);
+            Assert.Contains(batches[0].Items, x => x.ItemKey == favPath);
+
+            SearchBatchResult final = batches[^1];
+            Assert.Equal(2, final.BatchNumber);
+            Assert.True(final.IsFinal);
+            // Hot favorite README.md must appear and rank above cold backend README.md!
+            Assert.Equal(favPath, final.Items[0].ItemKey);
+            Assert.Contains(final.Items, x => x.ItemKey == @"D:\Work\SnapFind\README.md");
+
+            await hostCts.CancelAsync();
+            await serverTask;
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ProgressiveSearch_WhenIpcExceeds300msTimeout_KeepsBatch1Gracefully()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"SnapFind_OrchTimeout_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "frecency.db");
+        string pipeName = $"SnapFind.OrchTimeout.{Guid.NewGuid():N}";
+
+        try
+        {
+            await using var frecency = new FrecencyStore(dbPath);
+            await frecency.RecordLaunchAsync(@"C:\Hot\notes.txt", "notes.txt", @"C:\Hot", false);
+
+            // Delay > 300ms hard IPC timeout!
+            var slowEngine = new MockIndexEngine(simulatedDelay: TimeSpan.FromMilliseconds(600));
+            await using var host = new PipeServerHost(pipeName, standalone: true, slowEngine);
+            var first = host.CreateListeningInstance();
+            using var hostCts = new CancellationTokenSource();
+            Task serverTask = host.RunAsync(first, hostCts.Token);
+
+            await using var client = new SnapFindIpcClient(pipeName);
+            await client.ConnectAsync(TimeSpan.FromSeconds(3));
+
+            var faulty = new FaultyPlugin();
+            var orchestrator = new SearchOrchestrator(
+                frecency,
+                client,
+                [new CalcPlugin()],
+                [faulty]);
+
+            List<SearchBatchResult> batches = [];
+            await orchestrator.SearchProgressiveAsync("notes", b => batches.Add(b), CancellationToken.None);
+
+            Assert.NotEmpty(batches);
+            Assert.Contains(batches[0].Items, x => x.ItemKey == @"C:\Hot\notes.txt");
+
+            // Trip 3-crash circuit breaker on FaultyPlugin.
+            await orchestrator.SearchProgressiveAsync("notes", _ => { }, CancellationToken.None);
+            await orchestrator.SearchProgressiveAsync("notes", _ => { }, CancellationToken.None);
+            await orchestrator.SearchProgressiveAsync("notes", _ => { }, CancellationToken.None);
+            Assert.Equal(3, faulty.Calls); // 4th call was circuit-broken!
+
+            await hostCts.CancelAsync();
+            await serverTask;
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+}
