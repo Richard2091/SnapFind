@@ -92,4 +92,38 @@ public static unsafe class DwmBackdropHelper
         uint dpi = Win32Native.GetDpiForWindow(hwnd);
         return dpi == 0 ? 96 : (int)dpi;
     }
+
+    public static void SetNoActivateStyle(nint hwnd, bool noActivate)
+    {
+        if (hwnd == 0) return;
+        nint exStyle = Win32Native.GetWindowLongPtrW(hwnd, Win32Native.GwlExStyle);
+        nint updated = noActivate
+            ? exStyle | Win32Native.WsExNoActivate
+            : exStyle & ~Win32Native.WsExNoActivate;
+        if (updated != exStyle)
+        {
+            _ = Win32Native.SetWindowLongPtrW(hwnd, Win32Native.GwlExStyle, updated);
+        }
+    }
+
+    public static void SetWindowBoundsNoActivate(nint hwnd, int xPx, int yPx, int widthPx, int heightPx)
+    {
+        if (hwnd == 0) return;
+        _ = Win32Native.SetWindowPos(
+            hwnd,
+            0,
+            xPx,
+            yPx,
+            widthPx,
+            heightPx,
+            Win32Native.SwpNoZOrder | Win32Native.SwpNoActivate);
+    }
+
+    public static void TrySetForeground(nint hwnd)
+    {
+        if (hwnd != 0)
+        {
+            _ = Win32Native.SetForegroundWindow(hwnd);
+        }
+    }
 }
