@@ -3,10 +3,18 @@ using SnapFind.Platform.Win32.Threading;
 
 namespace SnapFind.Platform.Win32.Dialogs;
 
+public enum FileDialogKind
+{
+    OpenFile = 0,
+    SaveFile = 1,
+    PickFolder = 2
+}
+
 public sealed record FileDialogInfo(
     nint Hwnd,
     DockLayoutResult DockBounds,
-    bool IsElevated);
+    bool IsElevated,
+    FileDialogKind Kind = FileDialogKind.OpenFile);
 
 /// <summary>
 /// Event-driven #32770 file dialog tracker using SetWinEventHook (WINEVENT_OUTOFCONTEXT)
@@ -336,6 +344,45 @@ public sealed class FileDialogTracker : IDisposable
         }
     }
 
+    public static FileDialogKind ClassifyDialogKind(string? windowTitle, string? okButtonText)
+    {
+        if (ContainsAny(okButtonText, "保存", "另存为", "Save", "Export", "导出"))
+        {
+            return FileDialogKind.SaveFile;
+        }
+
+        if (ContainsAny(okButtonText, "选择文件夹", "Select Folder", "选择目录", "Choose Folder", "浏览文件夹"))
+        {
+            return FileDialogKind.PickFolder;
+        }
+
+        if (ContainsAny(windowTitle, "保存", "另存为", "Save", "Export", "导出"))
+        {
+            return FileDialogKind.SaveFile;
+        }
+
+        if (ContainsAny(windowTitle, "选择文件夹", "Select Folder", "选择目录", "Choose Folder", "浏览文件夹"))
+        {
+            return FileDialogKind.PickFolder;
+        }
+
+        return FileDialogKind.OpenFile;
+    }
+
+    private static bool ContainsAny(string? source, params string[] needles)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return false;
+        foreach (string needle in needles)
+        {
+            if (source.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool IsFileDialogWindow(nint hwnd)
     {
         if (hwnd == 0 || !Win32Native.IsWindowVisible(hwnd) || Win32Native.IsIconic(hwnd))
@@ -411,7 +458,12 @@ public sealed class FileDialogTracker : IDisposable
             new RectInt(monInfo.Work.Left, monInfo.Work.Top, monInfo.Work.Right, monInfo.Work.Bottom),
             dpi);
 
-        return new FileDialogInfo(hwnd, dock, isElevated);
+        string title = Win32Native.GetWindowTextTimeout(hwnd, 40);
+        nint okBtn = Win32Native.GetDlgItem(hwnd, 1);
+        string okText = okBtn != 0 ? Win32Native.GetWindowTextTimeout(okBtn, 40) : string.Empty;
+        FileDialogKind kind = ClassifyDialogKind(title, okText);
+
+        return new FileDialogInfo(hwnd, dock, isElevated, kind);
     }
 
     public void Dispose()

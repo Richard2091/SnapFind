@@ -304,6 +304,9 @@ internal static unsafe partial class Win32Native
     public static partial nint FindWindowExW(nint parentHandle, nint childAfter, string? className, string? windowTitle);
 
     [LibraryImport("user32.dll")]
+    public static partial nint GetDlgItem(nint hDlg, int nIDDlgItem);
+
+    [LibraryImport("user32.dll")]
     public static partial nint MonitorFromWindow(nint hwnd, uint dwFlags);
 
     [LibraryImport("user32.dll")]

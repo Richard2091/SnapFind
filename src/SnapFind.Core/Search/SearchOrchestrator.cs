@@ -185,6 +185,97 @@ public sealed class SearchOrchestrator
         }
     }
 
+    /// <summary>
+    /// Shared file-system progressive recall (Frecency local files/folders + backend NTFS index),
+    /// excluding non-filesystem plugins (calc, system commands, apps) for file dialog Quick Switch.
+    /// </summary>
+    public async Task SearchFileSystemProgressiveAsync(
+        string rawQuery,
+        SearchFilter filter,
+        Action<SearchBatchResult> onBatch,
+        CancellationToken cancellationToken,
+        int maxResults = 40)
+    {
+        ArgumentNullException.ThrowIfNull(onBatch);
+        long start = Stopwatch.GetTimestamp();
+        string trimmed = rawQuery.Trim();
+        var merged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
+
+        IReadOnlyList<HotMatch> hotHits = _frecency.QueryHot(trimmed, maxResults: 25);
+        foreach (HotMatch hot in hotHits)
+        {
+            if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (filter == SearchFilter.Folder && !hot.Entry.IsDir) continue;
+            if (filter == SearchFilter.File && hot.Entry.IsDir) continue;
+
+            var item = new UnifiedSearchItem(
+                hot.Entry.ItemKey,
+                hot.Entry.Title,
+                hot.Entry.Subtitle,
+                hot.Entry.IsDir,
+                hot.Score,
+                hot.Entry.IsDir ? "folder" : "file",
+                ComputeSimpleRanges(hot.Entry.Title, trimmed));
+            merged[item.ItemKey] = item;
+        }
+
+        bool canQueryIpc = !string.IsNullOrEmpty(trimmed) && _ipcClient is { ConnectionState: IpcConnectionState.Connected };
+        onBatch(new SearchBatchResult(
+            BatchNumber: 1,
+            Items: TopSorted(merged),
+            ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
+            IsFinal: !canQueryIpc));
+
+        if (!canQueryIpc || _ipcClient is null)
+        {
+            return;
+        }
+
+        using var ipcCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ipcCts.CancelAfter(IpcHardTimeout);
+
+        try
+        {
+            SearchResponse resp = await _ipcClient.SearchAsync(
+                new SearchRequest(trimmed, MaxResults: maxResults, Filter: filter),
+                ipcCts.Token).ConfigureAwait(false);
+
+            foreach (SearchResultDto dto in resp.Items)
+            {
+                string fullPath = Path.Combine(dto.ParentPath, dto.Name);
+                double frecencyBoost = _frecency.GetBoost(fullPath);
+                double exactBonus = string.Equals(Path.GetFileNameWithoutExtension(dto.Name), trimmed, StringComparison.OrdinalIgnoreCase) ? 150 : 0;
+                double finalScore = dto.BaseScore + frecencyBoost + exactBonus;
+
+                var candidate = new UnifiedSearchItem(
+                    fullPath,
+                    dto.Name,
+                    dto.ParentPath,
+                    dto.IsDir,
+                    finalScore,
+                    dto.IsDir ? "folder" : "file",
+                    dto.MatchRanges);
+
+                if (!merged.TryGetValue(fullPath, out UnifiedSearchItem? existing) || candidate.FinalScore > existing.FinalScore)
+                {
+                    merged[fullPath] = candidate;
+                }
+            }
+
+            onBatch(new SearchBatchResult(
+                BatchNumber: 2,
+                Items: TopSorted(merged),
+                ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
+                IsFinal: true));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
     private async Task<List<UnifiedSearchItem>> QueryPluginsSafeAsync(
         IReadOnlyList<ISnapFindPlugin> plugins,
         string rawQuery,

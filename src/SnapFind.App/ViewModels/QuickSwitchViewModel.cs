@@ -3,21 +3,74 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
+using SnapFind.App.Services;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
+using SnapFind.Core.Search;
 using SnapFind.Platform.Win32.Dialogs;
 using SnapFind.Platform.Win32.Explorer;
 using SnapFind.Protocol;
 
 namespace SnapFind.App.ViewModels;
 
-public sealed record QuickSwitchFolderItem(
-    string Name,
-    string Path,
-    string GroupLabel,
-    string Badge,
-    bool IsActiveTab);
+public sealed class QuickSwitchFolderItem : INotifyPropertyChanged
+{
+    private ImageSource? _iconSource;
+
+    public QuickSwitchFolderItem(
+        string name,
+        string path,
+        string groupLabel,
+        string badge,
+        bool isActiveTab,
+        bool isDir = true,
+        int[][]? matchRanges = null)
+    {
+        Name = name;
+        Path = path;
+        GroupLabel = groupLabel;
+        Badge = badge;
+        IsActiveTab = isActiveTab;
+        IsDir = isDir;
+        MatchRanges = matchRanges;
+    }
+
+    public string Name { get; }
+    public string Path { get; }
+    public string GroupLabel { get; }
+    public string Badge { get; }
+    public bool IsActiveTab { get; }
+    public bool IsDir { get; }
+    public int[][]? MatchRanges { get; }
+
+    public ImageSource? IconSource
+    {
+        get => _iconSource;
+        set
+        {
+            if (!ReferenceEquals(_iconSource, value))
+            {
+                _iconSource = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconSource)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasRealIcon)));
+            }
+        }
+    }
+
+    public bool HasRealIcon => _iconSource is not null;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool ContentEquals(QuickSwitchFolderItem? other)
+        => other is not null &&
+           string.Equals(Name, other.Name, StringComparison.Ordinal) &&
+           string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase) &&
+           string.Equals(Badge, other.Badge, StringComparison.Ordinal) &&
+           IsActiveTab == other.IsActiveTab &&
+           IsDir == other.IsDir;
+}
 
 public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 {
@@ -26,10 +79,13 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     private readonly DialogJumpService _jumpService;
     private readonly FrecencyStore _frecency;
     private readonly SnapFindIpcClient _ipcClient;
+    private readonly SearchOrchestrator _orchestrator;
+    private readonly WpfIconCache _iconCache;
 
     private CancellationTokenSource? _searchCts;
     private IReadOnlyList<OpenExplorerFolder> _cachedOpenFolders = [];
     private nint _targetDialogHwnd;
+    private FileDialogKind _dialogKind = FileDialogKind.OpenFile;
     private string _queryText = string.Empty;
     private QuickSwitchFolderItem? _selectedItem;
     private string _toastText = string.Empty;
@@ -41,13 +97,17 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         ExplorerWindowService explorerService,
         DialogJumpService jumpService,
         FrecencyStore frecency,
-        SnapFindIpcClient ipcClient)
+        SnapFindIpcClient ipcClient,
+        SearchOrchestrator orchestrator,
+        WpfIconCache iconCache)
     {
         _dispatcher = dispatcher;
         _explorerService = explorerService;
         _jumpService = jumpService;
         _frecency = frecency;
         _ipcClient = ipcClient;
+        _orchestrator = orchestrator;
+        _iconCache = iconCache;
     }
 
     public ObservableCollection<QuickSwitchFolderItem> Folders { get; } = [];
@@ -118,17 +178,42 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         }
     }
 
+    public string DialogModeBadge => _dialogKind switch
+    {
+        FileDialogKind.SaveFile => "另存为",
+        FileDialogKind.PickFolder => "选文件夹",
+        _ => "打开/上传"
+    };
+
+    public string SearchPlaceholder => _dialogKind switch
+    {
+        FileDialogKind.OpenFile => "搜索文件或目录 (拼音/关键词)...",
+        FileDialogKind.PickFolder => "筛选目标文件夹...",
+        _ => "筛选保存目录..."
+    };
+
+    public string FooterHint => _dialogKind switch
+    {
+        FileDialogKind.OpenFile => "点击目录跳转 · 点击文件定位并填入",
+        FileDialogKind.PickFolder => "点击快速跳转目录",
+        _ => "点击快速跳转 · 保留原文件名"
+    };
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void BeginAttachToDialog(FileDialogInfo info)
     {
         _targetDialogHwnd = info.Hwnd;
+        _dialogKind = info.Kind;
+        OnPropertyChanged(nameof(DialogModeBadge));
+        OnPropertyChanged(nameof(SearchPlaceholder));
+        OnPropertyChanged(nameof(FooterHint));
+
         _queryText = string.Empty;
         OnPropertyChanged(nameof(QueryText));
         IsElevatedWarning = info.IsElevated;
         ShowToast = false;
 
-        // Render cached open Explorer tabs + hot folders on frame 0 without waiting for COM IShellWindows.
         List<QuickSwitchFolderItem> immediate = BuildDefaultFolderItems(_cachedOpenFolders);
         ApplyFoldersIfChanged(immediate);
     }
@@ -147,7 +232,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         CancellationToken ct = _searchCts!.Token;
 
         string q = _queryText.Trim();
-        List<QuickSwitchFolderItem> items = [];
 
         try
         {
@@ -157,57 +241,65 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
                 if (ct.IsCancellationRequested) return;
 
                 _cachedOpenFolders = open;
-                items = BuildDefaultFolderItems(open);
-            }
-            else
-            {
-                HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+                List<QuickSwitchFolderItem> items = BuildDefaultFolderItems(open);
 
-                if (_ipcClient.ConnectionState == IpcConnectionState.Connected)
+                _ = _dispatcher.InvokeAsync(() =>
                 {
-                    using var ipcCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    ipcCts.CancelAfter(300);
-                    try
-                    {
-                        SearchResponse res = await _ipcClient.SearchAsync(
-                            new SearchRequest(q, MaxResults: 30, Filter: SearchFilter.Folder),
-                            ipcCts.Token).ConfigureAwait(false);
-
-                        foreach (SearchResultDto dto in res.Items)
-                        {
-                            string full = Path.Combine(dto.ParentPath, dto.Name);
-                            if (seen.Add(full))
-                            {
-                                items.Add(new QuickSwitchFolderItem(dto.Name, full, "索引目录", "目录", false));
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // Fall back cleanly to local Frecency + open folders.
-                    }
-                }
-
-                foreach (HotMatch hot in _frecency.QueryHot(q, 15))
-                {
-                    if (hot.Entry.IsDir && seen.Add(hot.Entry.ItemKey))
-                    {
-                        items.Add(new QuickSwitchFolderItem(hot.Entry.Title, hot.Entry.ItemKey, "常用目录", "热表", false));
-                    }
-                }
+                    if (ct.IsCancellationRequested) return;
+                    ApplyFoldersIfChanged(items);
+                });
+                return;
             }
 
-            if (ct.IsCancellationRequested) return;
+            SearchFilter filter = _dialogKind == FileDialogKind.OpenFile
+                ? SearchFilter.All
+                : SearchFilter.Folder;
 
-            _ = _dispatcher.InvokeAsync(() =>
-            {
-                if (ct.IsCancellationRequested) return;
-                ApplyFoldersIfChanged(items);
-            });
+            await _orchestrator.SearchFileSystemProgressiveAsync(
+                q,
+                filter,
+                batch =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    List<QuickSwitchFolderItem> mapped = MapSearchBatch(batch.Items);
+                    _ = _dispatcher.InvokeAsync(() =>
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        ApplyFoldersIfChanged(mapped);
+                    });
+                },
+                ct,
+                maxResults: 40).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private static List<QuickSwitchFolderItem> MapSearchBatch(IReadOnlyList<UnifiedSearchItem> items)
+    {
+        var mapped = new List<QuickSwitchFolderItem>(items.Count);
+        foreach (UnifiedSearchItem item in items)
+        {
+            string badge = item.IsDir
+                ? "文件夹"
+                : Path.GetExtension(item.Title).TrimStart('.').ToUpperInvariant();
+            if (string.IsNullOrEmpty(badge))
+            {
+                badge = "文件";
+            }
+
+            mapped.Add(new QuickSwitchFolderItem(
+                item.Title,
+                item.ItemKey,
+                "索引搜索",
+                badge,
+                isActiveTab: false,
+                isDir: item.IsDir,
+                matchRanges: item.MatchRanges));
+        }
+
+        return mapped;
     }
 
     private List<QuickSwitchFolderItem> BuildDefaultFolderItems(IReadOnlyList<OpenExplorerFolder> open)
@@ -222,22 +314,25 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
                 f.Path,
                 "已打开的文件夹",
                 isPrimaryCurrentTab ? "当前 Tab" : "打开",
-                isPrimaryCurrentTab));
+                isPrimaryCurrentTab,
+                isDir: true));
         }
 
         var seen = new HashSet<string>(open.Select(o => o.Path), StringComparer.OrdinalIgnoreCase);
         foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 20))
         {
-            if (hot.Entry.IsDir &&
-                FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) &&
-                seen.Add(hot.Entry.ItemKey))
+            if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (!hot.Entry.IsDir && _dialogKind != FileDialogKind.OpenFile) continue;
+
+            if (seen.Add(hot.Entry.ItemKey))
             {
                 items.Add(new QuickSwitchFolderItem(
                     hot.Entry.Title,
                     hot.Entry.ItemKey,
                     "最近 / 常用",
-                    string.Empty,
-                    false));
+                    hot.Entry.IsDir ? "常用" : "最近文件",
+                    isActiveTab: false,
+                    isDir: hot.Entry.IsDir));
             }
         }
 
@@ -251,7 +346,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             bool identical = true;
             for (int i = 0; i < nextItems.Count; i++)
             {
-                if (Folders[i] != nextItems[i])
+                if (!Folders[i].ContentEquals(nextItems[i]))
                 {
                     identical = false;
                     break;
@@ -268,9 +363,27 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         foreach (QuickSwitchFolderItem item in nextItems)
         {
             Folders.Add(item);
+            ScheduleLazyIcon(item);
         }
 
         SelectedItem = Folders.Count > 0 ? Folders[0] : null;
+    }
+
+    private void ScheduleLazyIcon(QuickSwitchFolderItem item)
+    {
+        if (!FrecencyStore.IsLocalFileSystemPath(item.Path))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            ImageSource? icon = await _iconCache.GetIconAsync(item.Path, item.IsDir).ConfigureAwait(false);
+            if (icon is not null)
+            {
+                _ = _dispatcher.InvokeAsync(() => item.IconSource = icon, DispatcherPriority.Background);
+            }
+        });
     }
 
     public async Task JumpSelectedAsync()
@@ -287,7 +400,23 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         }
 
         SelectedItem = item;
-        await JumpToPathAsync(_targetDialogHwnd, item.Path, item.Name).ConfigureAwait(true);
+        DialogJumpResult result = await _jumpService
+            .JumpToTargetAsync(_targetDialogHwnd, item.Path, item.IsDir, _dialogKind)
+            .ConfigureAwait(true);
+
+        if (result.Status is DialogJumpStatus.UipiFallbackCopyPath or DialogJumpStatus.TimeoutFallbackCopyPath)
+        {
+            string copyText = !item.IsDir && _dialogKind == FileDialogKind.OpenFile
+                ? item.Path
+                : result.TargetDirectory;
+            Clipboard.SetText(copyText);
+            ShowTempToast(result.Message);
+            return;
+        }
+
+        string parent = item.IsDir ? item.Path : (Path.GetDirectoryName(item.Path) ?? result.TargetDirectory);
+        _ = _frecency.RecordLaunchAsync(item.Path, item.Name, parent, item.IsDir, item.IsDir ? "folder" : "file");
+        ShowTempToast(result.Message);
     }
 
     public async Task JumpToMostRecentExplorerAsync(nint dialogHwnd)
@@ -299,12 +428,10 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             return;
         }
 
-        await JumpToPathAsync(dialogHwnd, open[0].Path, open[0].Name).ConfigureAwait(true);
-    }
+        DialogJumpResult result = await _jumpService
+            .JumpToTargetAsync(dialogHwnd, open[0].Path, isDir: true, _dialogKind)
+            .ConfigureAwait(true);
 
-    public async Task JumpToPathAsync(nint dialogHwnd, string path, string? displayName = null)
-    {
-        DialogJumpResult result = await _jumpService.JumpToDirectoryAsync(dialogHwnd, path).ConfigureAwait(true);
         if (result.Status is DialogJumpStatus.UipiFallbackCopyPath or DialogJumpStatus.TimeoutFallbackCopyPath)
         {
             Clipboard.SetText(result.TargetDirectory);
@@ -312,14 +439,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             return;
         }
 
-        string title = displayName ?? Path.GetFileName(result.TargetDirectory);
-        if (string.IsNullOrEmpty(title)) title = result.TargetDirectory;
-        string parent = Path.GetDirectoryName(result.TargetDirectory) ?? result.TargetDirectory;
-        _ = _frecency.RecordLaunchAsync(result.TargetDirectory, title, parent, isDir: true, kind: "folder");
-
-        ShowTempToast(string.IsNullOrEmpty(result.PreservedFilename)
-            ? $"已跳转至 {title}"
-            : $"已跳转 · 保留 {result.PreservedFilename}");
+        ShowTempToast($"已跳转至 {open[0].Name}");
     }
 
     public void MoveSelection(int delta)

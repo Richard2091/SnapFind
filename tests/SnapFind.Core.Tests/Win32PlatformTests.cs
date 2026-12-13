@@ -110,6 +110,18 @@ public sealed class Win32PlatformTests
                 isEventClassDialog));
     }
 
+    [Theory]
+    [InlineData("另存为文件 ...", "保存(S)", FileDialogKind.SaveFile)]
+    [InlineData("Save As", "&Save", FileDialogKind.SaveFile)]
+    [InlineData("打开", "打开(O)", FileDialogKind.OpenFile)]
+    [InlineData("Select file to upload", "&Open", FileDialogKind.OpenFile)]
+    [InlineData("选择文件夹", "选择文件夹", FileDialogKind.PickFolder)]
+    [InlineData("Browse For Folder", "Select Folder", FileDialogKind.PickFolder)]
+    public void FileDialogTracker_ClassifyDialogKind_DetectsOpenSaveAndFolder(string title, string okButton, FileDialogKind expected)
+    {
+        Assert.Equal(expected, FileDialogTracker.ClassifyDialogKind(title, okButton));
+    }
+
     [Fact]
     public async Task FileDialogTracker_StartAndDispose_CompletesCleanlyWithinTimeout()
     {

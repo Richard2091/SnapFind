@@ -46,13 +46,43 @@ public sealed class DialogJumpService
         nint dialogHwnd,
         string targetDir,
         CancellationToken cancellationToken = default)
+        => await JumpToTargetAsync(dialogHwnd, targetDir, isDir: true, FileDialogKind.SaveFile, cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<DialogJumpResult> JumpToTargetAsync(
+        nint dialogHwnd,
+        string targetPath,
+        bool isDir,
+        FileDialogKind dialogKind,
+        CancellationToken cancellationToken = default)
     {
-        if (dialogHwnd == 0 || string.IsNullOrWhiteSpace(targetDir))
+        if (dialogHwnd == 0 || string.IsNullOrWhiteSpace(targetPath))
         {
-            return new DialogJumpResult(DialogJumpStatus.TimeoutFallbackCopyPath, targetDir, null, "无效的目标对话框");
+            return new DialogJumpResult(DialogJumpStatus.TimeoutFallbackCopyPath, targetPath, null, "无效的目标对话框");
         }
 
-        string normalizedDir = targetDir.Trim();
+        string trimmed = targetPath.Trim();
+        string targetDir;
+        string? fileToSelect = null;
+
+        if (isDir)
+        {
+            targetDir = trimmed;
+        }
+        else
+        {
+            targetDir = System.IO.Path.GetDirectoryName(trimmed) ?? trimmed;
+            if (dialogKind == FileDialogKind.OpenFile)
+            {
+                string candidateName = System.IO.Path.GetFileName(trimmed);
+                if (ShouldPreserveFilename(candidateName))
+                {
+                    fileToSelect = candidateName;
+                }
+            }
+        }
+
+        string normalizedDir = targetDir;
         if (normalizedDir.Length == 2 && normalizedDir[1] == ':')
         {
             normalizedDir += "\\";
@@ -61,7 +91,7 @@ public sealed class DialogJumpService
         try
         {
             return await _staWorker.InvokeAsync(
-                () => ExecuteJumpSta(dialogHwnd, normalizedDir),
+                () => ExecuteJumpSta(dialogHwnd, normalizedDir, fileToSelect),
                 StaWorkerQueue.DefaultTimeout,
                 "DialogJumpService.Jump",
                 cancellationToken).ConfigureAwait(false);
@@ -71,7 +101,7 @@ public sealed class DialogJumpService
             return new DialogJumpResult(
                 DialogJumpStatus.TimeoutFallbackCopyPath,
                 normalizedDir,
-                null,
+                fileToSelect,
                 "跳转超时 (400ms)，已复制目标路径");
         }
         catch (Exception ex)
@@ -80,12 +110,12 @@ public sealed class DialogJumpService
             return new DialogJumpResult(
                 DialogJumpStatus.TimeoutFallbackCopyPath,
                 normalizedDir,
-                null,
+                fileToSelect,
                 "当前窗口不支持自动跳转（已复制路径）");
         }
     }
 
-    private DialogJumpResult ExecuteJumpSta(nint dialogHwnd, string targetDir)
+    private DialogJumpResult ExecuteJumpSta(nint dialogHwnd, string targetDir, string? fileToSelect)
     {
         if (Win32Native.IsProcessElevated(dialogHwnd))
         {
@@ -93,7 +123,7 @@ public sealed class DialogJumpService
             return new DialogJumpResult(
                 DialogJumpStatus.UipiFallbackCopyPath,
                 targetDir,
-                null,
+                fileToSelect,
                 "管理员权限窗口受 UIPI 保护（已复制路径）");
         }
 
@@ -103,39 +133,42 @@ public sealed class DialogJumpService
         if (isModernDialog)
         {
             // Strictly navigate modern IFileDialog via the Address Bar ONLY so File Name Edit (1001/1148)
-            // is never overwritten or submitted with VK_RETURN (which triggers Save/Confirm).
+            // is never submitted with VK_RETURN (which triggers Save/Confirm).
             _ = DwmBackdropHelper.ForceActivateWindow(dialogHwnd);
 
-            if (TryJumpModernAddressBar(addressBand, targetDir))
+            bool jumpedTier1 = TryJumpModernAddressBar(addressBand, targetDir);
+            bool jumpedTier2 = !jumpedTier1 && TryTier2UiaAddressBarJump(dialogHwnd, targetDir);
+            if (jumpedTier1 || jumpedTier2)
             {
-                return new DialogJumpResult(
-                    DialogJumpStatus.SucceededTier1,
-                    targetDir,
-                    null,
-                    $"已跳转至 {targetDir}");
-            }
+                string? appliedFile = null;
+                if (!string.IsNullOrEmpty(fileToSelect))
+                {
+                    appliedFile = TryFillOpenFileNameOnly(dialogHwnd, addressBand, fileToSelect) ? fileToSelect : null;
+                }
 
-            if (TryTier2UiaAddressBarJump(dialogHwnd, targetDir))
-            {
+                string msg = appliedFile is not null
+                    ? $"已定位并填入 {appliedFile}"
+                    : $"已跳转至 {targetDir}";
+
                 return new DialogJumpResult(
-                    DialogJumpStatus.SucceededTier2Uia,
+                    jumpedTier1 ? DialogJumpStatus.SucceededTier1 : DialogJumpStatus.SucceededTier2Uia,
                     targetDir,
-                    null,
-                    $"已跳转至 {targetDir} (UIA)");
+                    appliedFile,
+                    msg);
             }
 
             _staWorker.RecordDegradation("DIALOG_JUMP_FALLBACK", $"Modern Address Bar jump failed for HWND=0x{dialogHwnd:X}");
             return new DialogJumpResult(
                 DialogJumpStatus.TimeoutFallbackCopyPath,
                 targetDir,
-                null,
+                fileToSelect,
                 "未定位到地址栏，已复制目标路径");
         }
 
         // Legacy pre-Vista #32770 fallback (preserves user filename safely)
         nint legacyEdit = FindLegacyFileNameEditControl(dialogHwnd);
         string? originalName = null;
-        if (legacyEdit != 0)
+        if (legacyEdit != 0 && string.IsNullOrEmpty(fileToSelect))
         {
             string currentText = Win32Native.GetWindowTextTimeout(legacyEdit, 80);
             if (ShouldPreserveFilename(currentText))
@@ -150,12 +183,13 @@ public sealed class DialogJumpService
             if (SetEditAndSubmit(legacyEdit, navValue))
             {
                 WaitForLegacyNavigationCompletion(legacyEdit, navValue);
-                RestoreOriginalFilename(legacyEdit, originalName);
+                string? targetName = !string.IsNullOrEmpty(fileToSelect) ? fileToSelect : originalName;
+                RestoreOriginalFilename(legacyEdit, targetName);
                 return new DialogJumpResult(
                     DialogJumpStatus.SucceededTier1,
                     targetDir,
-                    originalName,
-                    $"已跳转至 {targetDir}");
+                    targetName,
+                    !string.IsNullOrEmpty(fileToSelect) ? $"已定位并填入 {fileToSelect}" : $"已跳转至 {targetDir}");
             }
         }
 
@@ -165,6 +199,61 @@ public sealed class DialogJumpService
             targetDir,
             originalName,
             "当前窗口不支持自动跳转（已复制路径）");
+    }
+
+    private static bool TryFillOpenFileNameOnly(nint dialogHwnd, nint addressBand, string fileName)
+    {
+        nint fileEdit = FindFileNameEditExcludingAddressBand(dialogHwnd, addressBand);
+        if (fileEdit == 0)
+        {
+            return false;
+        }
+
+        // Set text ONLY without posting VK_RETURN so the user explicitly confirms Open/Upload.
+        nint res = Win32Native.SendMessageTimeoutW(
+            fileEdit,
+            Win32Native.WmSetText,
+            0,
+            fileName,
+            Win32Native.SmtoAbortIfHung,
+            120,
+            out _);
+        return res != 0;
+    }
+
+    private static nint FindFileNameEditExcludingAddressBand(nint dialogHwnd, nint addressBand)
+    {
+        // Exclude every child living inside Address Band Root so we never touch the Address Bar.
+        HashSet<nint> excluded = addressBand != 0
+            ? [addressBand, .. EnumerateDescendantWindows(addressBand)]
+            : [];
+
+        nint item1148 = Win32Native.GetDlgItem(dialogHwnd, 1148);
+        if (item1148 != 0 && !excluded.Contains(item1148))
+        {
+            nint edit = FindFirstDescendantByClass(item1148, "Edit");
+            if (edit != 0 && !excluded.Contains(edit))
+            {
+                return edit;
+            }
+        }
+
+        foreach (nint child in EnumerateDescendantWindows(dialogHwnd))
+        {
+            if (excluded.Contains(child)) continue;
+            if (!string.Equals(Win32Native.GetWindowClassName(child), "ComboBoxEx32", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            nint edit = FindFirstDescendantByClass(child, "Edit");
+            if (edit != 0 && !excluded.Contains(edit))
+            {
+                return edit;
+            }
+        }
+
+        return Win32Native.FindWindowExW(dialogHwnd, 0, "Edit", null);
     }
 
     private static bool TryJumpModernAddressBar(nint addressBand, string targetDir)

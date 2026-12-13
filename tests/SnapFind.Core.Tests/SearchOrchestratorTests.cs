@@ -5,6 +5,7 @@ using SnapFind.Engine;
 using SnapFind.Plugins.Calc;
 using SnapFind.Plugins.SystemCommands;
 using SnapFind.PluginSdk;
+using SnapFind.Protocol;
 using SnapFind.Service;
 using Xunit;
 
@@ -130,6 +131,59 @@ public sealed class SearchOrchestratorTests
             await orchestrator.SearchProgressiveAsync("notes", _ => { }, CancellationToken.None);
             await orchestrator.SearchProgressiveAsync("notes", _ => { }, CancellationToken.None);
             Assert.Equal(3, faulty.Calls); // 4th call was circuit-broken!
+
+            await hostCts.CancelAsync();
+            await serverTask;
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SearchFileSystemProgressiveAsync_ExcludesPlugins_AndHonorsFolderFilter()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"SnapFind_FsSearch_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "frecency.db");
+        string pipeName = $"SnapFind.FsSearch.{Guid.NewGuid():N}";
+
+        try
+        {
+            await using var frecency = new FrecencyStore(dbPath);
+            await frecency.InitializeAsync();
+            await frecency.RecordLaunchAsync(@"C:\Users\Demo\Documents", "Documents", @"C:\Users\Demo", isDir: true, kind: "folder");
+            await frecency.RecordLaunchAsync(@"C:\Users\Demo\report.pdf", "report.pdf", @"C:\Users\Demo", isDir: false, kind: "file");
+            await frecency.RecordLaunchAsync("sys:diag", ">diag", "System", isDir: false, kind: "system");
+
+            var engine = new MockIndexEngine();
+            await using var host = new PipeServerHost(pipeName, standalone: true, engine);
+            var first = host.CreateListeningInstance();
+            using var hostCts = new CancellationTokenSource();
+            Task serverTask = host.RunAsync(first, hostCts.Token);
+
+            await using var client = new SnapFindIpcClient(pipeName);
+            await client.ConnectAsync(TimeSpan.FromSeconds(3));
+
+            var orchestrator = new SearchOrchestrator(
+                frecency,
+                client,
+                [new CalcPlugin(), new SystemCommandsPlugin()]);
+
+            List<SearchBatchResult> folderOnly = [];
+            await orchestrator.SearchFileSystemProgressiveAsync("doc", SearchFilter.Folder, b => folderOnly.Add(b), CancellationToken.None);
+            Assert.NotEmpty(folderOnly);
+            Assert.All(folderOnly[^1].Items, i => Assert.True(i.IsDir));
+            Assert.DoesNotContain(folderOnly[^1].Items, i => i.SourceKind is "system" or "calc");
+
+            List<SearchBatchResult> allFilesAndDirs = [];
+            await orchestrator.SearchFileSystemProgressiveAsync("readme", SearchFilter.All, b => allFilesAndDirs.Add(b), CancellationToken.None);
+            Assert.NotEmpty(allFilesAndDirs);
+            Assert.Contains(allFilesAndDirs[^1].Items, i => !i.IsDir && i.Title.Contains("README", StringComparison.OrdinalIgnoreCase));
 
             await hostCts.CancelAsync();
             await serverTask;

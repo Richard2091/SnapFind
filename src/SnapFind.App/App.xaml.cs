@@ -114,7 +114,14 @@ public partial class App : Application, IDisposable
         MainWindow = _mainWindow;
 
         // M2 Surfaces
-        _qsViewModel = new QuickSwitchViewModel(Dispatcher, explorerService, jumpService, _frecency, _ipcClient);
+        _qsViewModel = new QuickSwitchViewModel(
+            Dispatcher,
+            explorerService,
+            jumpService,
+            _frecency,
+            _ipcClient,
+            orchestrator,
+            _iconCache);
         _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel, _themeManager);
 
         _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
