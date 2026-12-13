@@ -12,8 +12,8 @@
         AllowsTransparency="False"
         ShowInTaskbar="False"
         Topmost="True"
-        Background="#AA12151D"
-        Foreground="#F8FAFC"
+        Background="{DynamicResource SfWindowBgBrush}"
+        Foreground="{DynamicResource SfTextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
     <WindowChrome.WindowChrome>
         <WindowChrome GlassFrameThickness="-1"
@@ -25,12 +25,17 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
-        <!-- Ultra-thin dark scroll bar -->
+        <!-- Ultra-thin scroll bar -->
         <Style x:Key="MinimalScrollBarThumb" TargetType="Thumb">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Thumb">
-                        <Border Background="#38FFFFFF" CornerRadius="2" Margin="1,2" />
+                        <Border x:Name="ThumbTrack" Background="{DynamicResource SfScrollThumbBrush}" CornerRadius="2" Margin="1,2" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ThumbTrack" Property="Background" Value="{DynamicResource SfScrollThumbHoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -76,17 +81,17 @@
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center"
                                         Margin="-6,0,0,0"
-                                        Background="#60CDFF"
+                                        Background="{DynamicResource SfAccentBrush}"
                                         Opacity="0" />
                                 <ContentPresenter VerticalAlignment="Center" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="RowBorder" Property="Background" Value="#12FFFFFF" />
+                                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SfHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="RowBorder" Property="Background" Value="#1EFFFFFF" />
+                                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
                                 <Setter TargetName="SelectionPill" Property="Opacity" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -97,14 +102,7 @@
     </Window.Resources>
 
     <!-- Outer Hairline Rim + Specular Top Highlight -->
-    <Border BorderThickness="1">
-        <Border.BorderBrush>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#38FFFFFF" Offset="0.0" />
-                <GradientStop Color="#14FFFFFF" Offset="0.5" />
-                <GradientStop Color="#26FFFFFF" Offset="1.0" />
-            </LinearGradientBrush>
-        </Border.BorderBrush>
+    <Border BorderThickness="1" BorderBrush="{DynamicResource SfWindowBorderBrush}">
 
         <Grid>
             <Grid.RowDefinitions>
@@ -117,8 +115,8 @@
             <!-- Row 0: Non-blocking Service / Indexing Status Strip (only visible when needed) -->
             <Border Grid.Row="0"
                     Visibility="{Binding ShowStatusBanner, Converter={StaticResource BoolToVis}}"
-                    Background="#14F59E0B"
-                    BorderBrush="#22F59E0B"
+                    Background="{DynamicResource SfWarningBgBrush}"
+                    BorderBrush="{DynamicResource SfWarningBorderBrush}"
                     BorderThickness="0,0,0,1"
                     Padding="16,6">
                 <DockPanel LastChildFill="True">
@@ -129,16 +127,16 @@
                             Padding="8,2"
                             Margin="8,0,0,0"
                             FontSize="11"
-                            Foreground="#60CDFF"
-                            Background="#1A60CDFF"
-                            BorderBrush="#4460CDFF"
+                            Foreground="{DynamicResource SfAccentBrush}"
+                            Background="{DynamicResource SfAccentSoftBgBrush}"
+                            BorderBrush="{DynamicResource SfAccentBorderBrush}"
                             BorderThickness="1"
                             Cursor="Hand" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse Width="6" Height="6" Fill="#F59E0B" Margin="0,0,8,0" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding StatusBannerText}"
                                    FontSize="11.5"
-                                   Foreground="#E2E8F0"
+                                   Foreground="{DynamicResource SfTextPrimaryBrush}"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </DockPanel>
@@ -157,7 +155,7 @@
                       Width="18"
                       Height="18"
                       Stretch="Uniform"
-                      Stroke="#60CDFF"
+                      Stroke="{DynamicResource SfAccentBrush}"
                       StrokeThickness="1.8"
                       StrokeStartLineCap="Round"
                       StrokeEndLineCap="Round"
@@ -169,7 +167,7 @@
                 <Grid Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="搜索文件、拼音首字母、应用、=计算 或 >命令..."
                                FontSize="16.5"
-                               Foreground="#64748B"
+                               Foreground="{DynamicResource SfTextMutedBrush}"
                                IsHitTestVisible="False"
                                VerticalAlignment="Center">
                         <TextBlock.Style>
@@ -188,9 +186,9 @@
                              Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
                              Background="Transparent"
                              BorderThickness="0"
-                             Foreground="#F8FAFC"
-                             CaretBrush="#60CDFF"
-                             SelectionBrush="#4460CDFF"
+                             Foreground="{DynamicResource SfTextPrimaryBrush}"
+                             CaretBrush="{DynamicResource SfAccentBrush}"
+                             SelectionBrush="{DynamicResource SfSelectionBrush}"
                              FontSize="16.5"
                              VerticalContentAlignment="Center"
                              PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
@@ -199,14 +197,14 @@
                 <!-- Quiet Latency Pill -->
                 <Border Grid.Column="2"
                         Visibility="{Binding HasLatencyText, Converter={StaticResource BoolToVis}}"
-                        Background="#12FFFFFF"
+                        Background="{DynamicResource SfInputBgBrush}"
                         CornerRadius="99"
                         Padding="8,3"
                         Margin="10,0,0,0"
                         VerticalAlignment="Center">
                     <TextBlock Text="{Binding LatencyText}"
                                FontSize="11"
-                               Foreground="#94A3B8" />
+                               Foreground="{DynamicResource SfTextSecondaryBrush}" />
                 </Border>
             </Grid>
 
@@ -217,7 +215,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Rectangle Grid.Row="0" Fill="#14FFFFFF" />
+                <Rectangle Grid.Row="0" Fill="{DynamicResource SfDividerBrush}" />
 
                 <ListBox x:Name="ResultsList"
                          Grid.Row="1"
@@ -252,7 +250,7 @@
                                     <Path Width="15"
                                           Height="15"
                                           Stretch="Uniform"
-                                          Fill="#7AA2D6"
+                                          Fill="{DynamicResource SfIconFallbackBrush}"
                                           Data="M 4,2 C 2.9,2 2,2.9 2,4 L 2,16 C 2,17.1 2.9,18 4,18 L 16,18 C 17.1,18 18,17.1 18,16 L 18,7 L 13,2 Z M 12,3.5 L 16.5,8 L 12,8 Z">
                                         <Path.Style>
                                             <Style TargetType="Path">
@@ -273,12 +271,12 @@
                                         <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
                                                    views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
                                                    FontSize="13.5"
-                                                   Foreground="#F8FAFC"
+                                                   Foreground="{DynamicResource SfTextPrimaryBrush}"
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxWidth="370" />
                                         <Border Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
-                                                Background="#1860CDFF"
-                                                BorderBrush="#2E60CDFF"
+                                                Background="{DynamicResource SfBadgeBgBrush}"
+                                                BorderBrush="{DynamicResource SfBadgeBorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="4"
                                                 Padding="5,0"
@@ -286,12 +284,12 @@
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="{Binding BadgeText}"
                                                        FontSize="10"
-                                                       Foreground="#60CDFF" />
+                                                       Foreground="{DynamicResource SfAccentBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <TextBlock Text="{Binding Subtitle}"
                                                FontSize="11.5"
-                                               Foreground="#8A94A6"
+                                               Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="0,1,0,0" />
                                 </StackPanel>
@@ -300,7 +298,7 @@
                                 <TextBlock Grid.Column="2"
                                            Text="{Binding MetadataText}"
                                            FontSize="11"
-                                           Foreground="#7E889B"
+                                           Foreground="{DynamicResource SfTextMutedBrush}"
                                            VerticalAlignment="Center" />
                             </Grid>
                         </DataTemplate>
@@ -310,19 +308,19 @@
 
             <!-- Row 3: Minimal Quiet Footer -->
             <Border Grid.Row="3"
-                    Background="#08FFFFFF"
-                    BorderBrush="#10FFFFFF"
+                    Background="{DynamicResource SfFooterBgBrush}"
+                    BorderBrush="{DynamicResource SfDividerBrush}"
                     BorderThickness="0,1,0,0"
                     Padding="16,5">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right"
                                FontSize="11"
-                               Foreground="#64748B">
+                               Foreground="{DynamicResource SfTextMutedBrush}">
                         <Run Text="{Binding HotKeyHint, Mode=OneWay}" /><Run Text=" 呼出" />
                     </TextBlock>
                     <TextBlock Text="↵ 打开   ·   Ctrl+↵ 资源管理器定位   ·   ↑↓ 选择   ·   Esc 隐藏"
                                FontSize="11"
-                               Foreground="#64748B" />
+                               Foreground="{DynamicResource SfTextMutedBrush}" />
                 </DockPanel>
             </Border>
         </Grid>

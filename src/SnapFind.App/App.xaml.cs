@@ -31,6 +31,7 @@ public partial class App : Application, IDisposable
     private LazyMetadataEnricher? _metadataEnricher;
     private WpfIconCache? _iconCache;
     private SnapFindIpcClient? _ipcClient;
+    private ThemeManager? _themeManager;
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
 
@@ -61,6 +62,9 @@ public partial class App : Application, IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
         base.OnStartup(e);
+
+        _themeManager = new ThemeManager(Dispatcher);
+        _themeManager.Initialize();
 
         var paths = new AppPaths();
         paths.EnsureDirectories();
@@ -106,17 +110,17 @@ public partial class App : Application, IDisposable
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
 
-        _mainWindow = new MainWindow(_viewModel);
+        _mainWindow = new MainWindow(_viewModel, _themeManager);
         MainWindow = _mainWindow;
 
         // M2 Surfaces
         _qsViewModel = new QuickSwitchViewModel(Dispatcher, explorerService, jumpService, _frecency, _ipcClient);
-        _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel);
+        _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel, _themeManager);
 
         _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
         _inputHooks = new LowLevelInputHookHost(blankHitTester);
-        _miniWindow = new ExplorerMiniSearchWindow(_miniViewModel, _inputHooks.KeyBuffer);
-        _quickMenu = new ExplorerQuickMenuWindow(explorerService, _frecency);
+        _miniWindow = new ExplorerMiniSearchWindow(_miniViewModel, _inputHooks.KeyBuffer, _themeManager);
+        _quickMenu = new ExplorerQuickMenuWindow(explorerService, _frecency, _themeManager);
 
         _miniViewModel.RequestExpandToMainLauncher += query =>
         {
@@ -219,6 +223,9 @@ public partial class App : Application, IDisposable
 
     public void Dispose()
     {
+        _themeManager?.Dispose();
+        _themeManager = null;
+
         _inputHooks?.Dispose();
         _inputHooks = null;
 

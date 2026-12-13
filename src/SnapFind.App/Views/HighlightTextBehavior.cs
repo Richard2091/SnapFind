@@ -10,8 +10,6 @@ namespace SnapFind.App.Views;
 /// </summary>
 public static class HighlightTextBehavior
 {
-    private static readonly SolidColorBrush AccentBrush = CreateFrozenBrush(Color.FromRgb(0x60, 0xCD, 0xFF));
-
     public static readonly DependencyProperty SourceTextProperty =
         DependencyProperty.RegisterAttached(
             "SourceText",
@@ -67,11 +65,12 @@ public static class HighlightTextBehavior
                 tb.Inlines.Add(new Run(text[cursor..start]));
             }
 
-            tb.Inlines.Add(new Run(text[start..end])
+            var highlightedRun = new Run(text[start..end])
             {
-                Foreground = AccentBrush,
                 FontWeight = FontWeights.SemiBold
-            });
+            };
+            highlightedRun.SetResourceReference(TextElement.ForegroundProperty, "SfAccentBrush");
+            tb.Inlines.Add(highlightedRun);
 
             cursor = end;
         }
@@ -80,12 +79,5 @@ public static class HighlightTextBehavior
         {
             tb.Inlines.Add(new Run(text[cursor..]));
         }
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
     }
 }

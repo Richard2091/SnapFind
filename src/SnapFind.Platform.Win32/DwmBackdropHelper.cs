@@ -13,9 +13,11 @@ public enum SnapFindBackdropKind
 /// </summary>
 public static unsafe class DwmBackdropHelper
 {
-    // ABGR dark obsidian tint (#CC14171F -> alpha=0xCC, B=0x1F, G=0x17, R=0x14)
+    // ABGR tints (0xAABBGGRR) for Win10 Acrylic/Blur fallback in both Dark and Light modes
     private const uint Win10AcrylicDarkTintAbgr = 0xCC1F1714;
     private const uint Win10BlurDarkTintAbgr = 0xE61F1714;
+    private const uint Win10AcrylicLightTintAbgr = 0xDCFBF8F5;
+    private const uint Win10BlurLightTintAbgr = 0xEEFBF8F5;
 
     public static bool IsWindows11OrGreater => Environment.OSVersion.Version.Build >= 22000;
 
@@ -41,27 +43,34 @@ public static unsafe class DwmBackdropHelper
         }
         else
         {
-            SetWin10Accent(hwnd, Win32Native.AccentEnableAcrylicBlurBehind, Win10AcrylicDarkTintAbgr);
+            uint acrylicTint = darkMode ? Win10AcrylicDarkTintAbgr : Win10AcrylicLightTintAbgr;
+            SetWin10Accent(hwnd, Win32Native.AccentEnableAcrylicBlurBehind, acrylicTint);
         }
     }
 
     /// <summary>
     /// Mitigates the Win10 Acrylic drag stutter by temporarily downgrading during WM_ENTERSIZEMOVE.
     /// </summary>
-    public static void HandleSizeMoveMessage(nint hwnd, int msg, SnapFindBackdropKind kind = SnapFindBackdropKind.Acrylic)
+    public static void HandleSizeMoveMessage(
+        nint hwnd,
+        int msg,
+        SnapFindBackdropKind kind = SnapFindBackdropKind.Acrylic,
+        bool darkMode = true)
     {
         if (IsWindows11OrGreater || hwnd == 0) return;
 
         if (msg == Win32Native.WmEnterSizeMove)
         {
-            SetWin10Accent(hwnd, Win32Native.AccentEnableBlurBehind, Win10BlurDarkTintAbgr);
+            uint blurTint = darkMode ? Win10BlurDarkTintAbgr : Win10BlurLightTintAbgr;
+            SetWin10Accent(hwnd, Win32Native.AccentEnableBlurBehind, blurTint);
         }
         else if (msg == Win32Native.WmExitSizeMove)
         {
             int state = kind == SnapFindBackdropKind.Acrylic
                 ? Win32Native.AccentEnableAcrylicBlurBehind
                 : Win32Native.AccentEnableBlurBehind;
-            SetWin10Accent(hwnd, state, Win10AcrylicDarkTintAbgr);
+            uint acrylicTint = darkMode ? Win10AcrylicDarkTintAbgr : Win10AcrylicLightTintAbgr;
+            SetWin10Accent(hwnd, state, acrylicTint);
         }
     }
 

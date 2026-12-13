@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Dialogs;
@@ -11,14 +12,17 @@ namespace SnapFind.App.Views;
 public partial class QuickSwitchSidebarWindow : Window
 {
     private readonly QuickSwitchViewModel _vm;
+    private readonly ThemeManager _themeManager;
     private nint _hwnd;
     private bool _allowClose;
 
-    public QuickSwitchSidebarWindow(QuickSwitchViewModel viewModel)
+    public QuickSwitchSidebarWindow(QuickSwitchViewModel viewModel, ThemeManager themeManager)
     {
         InitializeComponent();
         _vm = viewModel;
+        _themeManager = themeManager;
         DataContext = _vm;
+        _themeManager.ThemeChanged += OnThemeChanged;
     }
 
     public nint WindowHwnd => _hwnd;
@@ -33,7 +37,7 @@ public partial class QuickSwitchSidebarWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, SnapFindBackdropKind.Acrylic, darkMode: true);
+        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
         DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
     }
 
@@ -46,7 +50,16 @@ public partial class QuickSwitchSidebarWindow : Window
             return;
         }
 
+        _themeManager.ThemeChanged -= OnThemeChanged;
         base.OnClosing(e);
+    }
+
+    private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
+    {
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
+        }
     }
 
     public async Task ShowForDialogAsync(FileDialogInfo info)

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Hooks;
@@ -12,17 +13,23 @@ public partial class ExplorerMiniSearchWindow : Window
 {
     private readonly ExplorerMiniSearchViewModel _vm;
     private readonly DirectTypeKeyBuffer _keyBuffer;
+    private readonly ThemeManager _themeManager;
     private nint _hwnd;
     private bool _allowClose;
 
-    public ExplorerMiniSearchWindow(ExplorerMiniSearchViewModel viewModel, DirectTypeKeyBuffer keyBuffer)
+    public ExplorerMiniSearchWindow(
+        ExplorerMiniSearchViewModel viewModel,
+        DirectTypeKeyBuffer keyBuffer,
+        ThemeManager themeManager)
     {
         InitializeComponent();
         _vm = viewModel;
         _keyBuffer = keyBuffer;
+        _themeManager = themeManager;
         DataContext = _vm;
 
         IsVisibleChanged += (_, _) => VisibilityStateChanged?.Invoke(_hwnd, IsVisible);
+        _themeManager.ThemeChanged += OnThemeChanged;
         _vm.RequestCloseAndRestoreFocus += CloseAndRestoreExplorer;
         TextCompositionManager.AddPreviewTextInputUpdateHandler(MiniSearchBox, OnImePreEditUpdate);
     }
@@ -39,7 +46,15 @@ public partial class ExplorerMiniSearchWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, SnapFindBackdropKind.Acrylic, darkMode: true);
+        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
+    }
+
+    private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
+    {
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
+        }
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -60,6 +75,7 @@ public partial class ExplorerMiniSearchWindow : Window
             return;
         }
 
+        _themeManager.ThemeChanged -= OnThemeChanged;
         _vm.RequestCloseAndRestoreFocus -= CloseAndRestoreExplorer;
         TextCompositionManager.RemovePreviewTextInputUpdateHandler(MiniSearchBox, OnImePreEditUpdate);
         base.OnClosing(e);

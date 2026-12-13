@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
+using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
 
@@ -11,18 +12,22 @@ namespace SnapFind.App;
 public partial class MainWindow : Window, IDisposable
 {
     private readonly LauncherViewModel _vm;
+    private readonly ThemeManager _themeManager;
     private readonly GlobalHotKeyHost _hotKeyHost = new();
     private HwndSource? _hwndSource;
+    private nint _hwnd;
     private bool _allowClose;
 
-    public MainWindow(LauncherViewModel viewModel)
+    public MainWindow(LauncherViewModel viewModel, ThemeManager themeManager)
     {
         InitializeComponent();
         _vm = viewModel;
+        _themeManager = themeManager;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.RequestHide += HideLauncher;
+        _themeManager.ThemeChanged += OnThemeChanged;
         _hotKeyHost.HotKeyPressed += ToggleLauncher;
     }
 
@@ -36,12 +41,12 @@ public partial class MainWindow : Window, IDisposable
     {
         base.OnSourceInitialized(e);
 
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
 
-        DwmBackdropHelper.ApplyBackdrop(hwnd, SnapFindBackdropKind.Acrylic, darkMode: true);
-        _hotKeyHost.Register(hwnd);
+        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
+        _hotKeyHost.Register(_hwnd);
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
 
         CenterOnPrimaryUpperThird();
@@ -82,15 +87,29 @@ public partial class MainWindow : Window, IDisposable
 
     public void Dispose()
     {
+        _themeManager.ThemeChanged -= OnThemeChanged;
         _hotKeyHost.Dispose();
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
         GC.SuppressFinalize(this);
     }
 
+    private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
+    {
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
+        }
+    }
+
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        DwmBackdropHelper.HandleSizeMoveMessage(hwnd, msg, SnapFindBackdropKind.Acrylic);
+        DwmBackdropHelper.HandleSizeMoveMessage(hwnd, msg, _themeManager.BackdropKind, _themeManager.IsDarkMode);
+        if (SystemThemeDetector.IsSystemThemeChangeMessage(msg, lParam))
+        {
+            _themeManager.HandleSystemThemeBroadcast();
+        }
+
         if (_hotKeyHost.ProcessWindowMessage(msg, wParam))
         {
             handled = true;

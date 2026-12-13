@@ -10,8 +10,8 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         Topmost="True"
-        Background="#B812151D"
-        Foreground="#F8FAFC"
+        Background="{DynamicResource SfSidebarBgBrush}"
+        Foreground="{DynamicResource SfTextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
     <WindowChrome.WindowChrome>
         <WindowChrome GlassFrameThickness="-1"
@@ -45,17 +45,17 @@
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center"
                                         Margin="-6,0,0,0"
-                                        Background="#60CDFF"
+                                        Background="{DynamicResource SfAccentBrush}"
                                         Opacity="0" />
                                 <ContentPresenter />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="RowBorder" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SfHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="RowBorder" Property="Background" Value="#1EFFFFFF" />
+                                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
                                 <Setter TargetName="Pill" Property="Opacity" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -65,14 +65,7 @@
         </Style>
     </Window.Resources>
 
-    <Border BorderThickness="1">
-        <Border.BorderBrush>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#38FFFFFF" Offset="0" />
-                <GradientStop Color="#14FFFFFF" Offset="0.5" />
-                <GradientStop Color="#24FFFFFF" Offset="1" />
-            </LinearGradientBrush>
-        </Border.BorderBrush>
+    <Border BorderThickness="1" BorderBrush="{DynamicResource SfWindowBorderBrush}">
 
         <Grid>
             <Grid.RowDefinitions>
@@ -87,25 +80,25 @@
             <!-- Header -->
             <DockPanel Grid.Row="0" Margin="12,10,12,6">
                 <Border DockPanel.Dock="Right"
-                        Background="#1660CDFF"
+                        Background="{DynamicResource SfBadgeBgBrush}"
                         CornerRadius="99"
                         Padding="6,1"
                         VerticalAlignment="Center">
-                    <TextBlock Text="Ctrl+G" FontSize="10" Foreground="#60CDFF" />
+                    <TextBlock Text="Ctrl+G" FontSize="10" Foreground="{DynamicResource SfAccentBrush}" />
                 </Border>
-                <TextBlock Text="Quick Switch" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                <TextBlock Text="Quick Switch" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" VerticalAlignment="Center" />
             </DockPanel>
 
             <!-- UIPI Notice -->
             <Border Grid.Row="1"
                     Visibility="{Binding IsElevatedWarning, Converter={StaticResource BoolToVis}}"
-                    Background="#18F59E0B"
-                    BorderBrush="#24F59E0B"
+                    Background="{DynamicResource SfWarningBgBrush}"
+                    BorderBrush="{DynamicResource SfWarningBorderBrush}"
                     BorderThickness="0,1"
                     Padding="10,5">
                 <TextBlock Text="管理员弹窗受 UIPI 保护 · 点击将复制路径"
                            FontSize="10.5"
-                           Foreground="#FCD34D"
+                           Foreground="{DynamicResource SfWarningTextBrush}"
                            TextTrimming="CharacterEllipsis" />
             </Border>
 
@@ -113,14 +106,14 @@
             <Border Grid.Row="2"
                     Margin="10,2,10,8"
                     CornerRadius="7"
-                    Background="#12FFFFFF"
-                    BorderBrush="#1AFFFFFF"
+                    Background="{DynamicResource SfInputBgBrush}"
+                    BorderBrush="{DynamicResource SfInputBorderBrush}"
                     BorderThickness="1"
                     Padding="8,5">
                 <Grid>
                     <TextBlock Text="筛选目录..."
                                FontSize="12"
-                               Foreground="#64748B"
+                               Foreground="{DynamicResource SfTextMutedBrush}"
                                IsHitTestVisible="False"
                                VerticalAlignment="Center">
                         <TextBlock.Style>
@@ -138,8 +131,9 @@
                              Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
                              Background="Transparent"
                              BorderThickness="0"
-                             Foreground="#F8FAFC"
-                             CaretBrush="#60CDFF"
+                             Foreground="{DynamicResource SfTextPrimaryBrush}"
+                             CaretBrush="{DynamicResource SfAccentBrush}"
+                             SelectionBrush="{DynamicResource SfSelectionBrush}"
                              FontSize="12"
                              PreviewMouseLeftButtonDown="OnSearchBoxMouseDown"
                              PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
@@ -164,18 +158,18 @@
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding Badge}"
                                            FontSize="10"
-                                           Foreground="#60CDFF"
+                                           Foreground="{DynamicResource SfAccentBrush}"
                                            Margin="6,0,0,0"
                                            VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding Name}"
                                            FontSize="12.5"
                                            FontWeight="Medium"
-                                           Foreground="#F8FAFC"
+                                           Foreground="{DynamicResource SfTextPrimaryBrush}"
                                            TextTrimming="CharacterEllipsis" />
                             </DockPanel>
                             <TextBlock Text="{Binding Path}"
                                        FontSize="10.5"
-                                       Foreground="#8A94A6"
+                                       Foreground="{DynamicResource SfTextSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        Margin="0,1,0,0" />
                         </StackPanel>
@@ -189,24 +183,24 @@
                     Margin="10,4,10,6"
                     Padding="8,5"
                     CornerRadius="6"
-                    Background="#2260CDFF"
-                    BorderBrush="#4060CDFF"
+                    Background="{DynamicResource SfToastBgBrush}"
+                    BorderBrush="{DynamicResource SfToastBorderBrush}"
                     BorderThickness="1">
                 <TextBlock Text="{Binding ToastText}"
                            FontSize="11"
-                           Foreground="#E2E8F0"
+                           Foreground="{DynamicResource SfToastTextBrush}"
                            TextTrimming="CharacterEllipsis" />
             </Border>
 
             <!-- Quiet Footer -->
             <Border Grid.Row="5"
-                    Background="#08FFFFFF"
-                    BorderBrush="#10FFFFFF"
+                    Background="{DynamicResource SfFooterBgBrush}"
+                    BorderBrush="{DynamicResource SfDividerBrush}"
                     BorderThickness="0,1,0,0"
                     Padding="10,5">
                 <TextBlock Text="点击快速跳转 · 保留原文件名"
                            FontSize="10.5"
-                           Foreground="#64748B" />
+                           Foreground="{DynamicResource SfTextMutedBrush}" />
             </Border>
         </Grid>
     </Border>

@@ -10,8 +10,8 @@
         AllowsTransparency="False"
         ShowInTaskbar="False"
         Topmost="True"
-        Background="#B812151D"
-        Foreground="#F8FAFC"
+        Background="{DynamicResource SfMiniBgBrush}"
+        Foreground="{DynamicResource SfTextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
     <WindowChrome.WindowChrome>
         <WindowChrome GlassFrameThickness="-1"
@@ -35,10 +35,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SfHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#20FFFFFF" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -47,14 +47,7 @@
         </Style>
     </Window.Resources>
 
-    <Border BorderThickness="1">
-        <Border.BorderBrush>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#38FFFFFF" Offset="0" />
-                <GradientStop Color="#14FFFFFF" Offset="0.5" />
-                <GradientStop Color="#24FFFFFF" Offset="1" />
-            </LinearGradientBrush>
-        </Border.BorderBrush>
+    <Border BorderThickness="1" BorderBrush="{DynamicResource SfWindowBorderBrush}">
 
         <Grid>
             <Grid.RowDefinitions>
@@ -66,21 +59,21 @@
             <!-- Mini Search Input -->
             <DockPanel Grid.Row="0" Margin="10,8,10,8">
                 <Border DockPanel.Dock="Left"
-                        Background="#1860CDFF"
+                        Background="{DynamicResource SfBadgeBgBrush}"
                         CornerRadius="4"
                         Padding="5,2"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center">
                     <TextBlock Text="{Binding ScopeLabel}"
                                FontSize="10.5"
-                               Foreground="#60CDFF"
+                               Foreground="{DynamicResource SfAccentBrush}"
                                MaxWidth="90"
                                TextTrimming="CharacterEllipsis" />
                 </Border>
                 <TextBlock DockPanel.Dock="Right"
                            Text="Tab 展开"
                            FontSize="10"
-                           Foreground="#64748B"
+                           Foreground="{DynamicResource SfTextMutedBrush}"
                            Margin="6,0,0,0"
                            VerticalAlignment="Center" />
                 <TextBox x:Name="MiniSearchBox"
@@ -88,8 +81,9 @@
                          InputMethod.PreferredImeState="Off"
                          Background="Transparent"
                          BorderThickness="0"
-                         Foreground="#F8FAFC"
-                         CaretBrush="#60CDFF"
+                         Foreground="{DynamicResource SfTextPrimaryBrush}"
+                         CaretBrush="{DynamicResource SfAccentBrush}"
+                         SelectionBrush="{DynamicResource SfSelectionBrush}"
                          FontSize="13.5"
                          VerticalContentAlignment="Center"
                          PreviewKeyDown="OnMiniBoxPreviewKeyDown" />
@@ -112,7 +106,7 @@
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right"
                                        FontSize="10"
-                                       Foreground="#64748B"
+                                       Foreground="{DynamicResource SfTextMutedBrush}"
                                        VerticalAlignment="Center">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
@@ -127,15 +121,15 @@
                             </TextBlock>
                             <TextBlock Text="{Binding Name}"
                                        FontSize="12.5"
-                                       Foreground="#F8FAFC"
+                                       Foreground="{DynamicResource SfTextPrimaryBrush}"
                                        TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
 
-            <Border Grid.Row="2" Background="#08FFFFFF" BorderBrush="#10FFFFFF" BorderThickness="0,1,0,0" Padding="10,4">
-                <TextBlock Text="EN 拼音直搜 · ↵ 打开 · Esc 返回" FontSize="10" Foreground="#64748B" />
+            <Border Grid.Row="2" Background="{DynamicResource SfFooterBgBrush}" BorderBrush="{DynamicResource SfDividerBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+                <TextBlock Text="EN 拼音直搜 · ↵ 打开 · Esc 返回" FontSize="10" Foreground="{DynamicResource SfTextMutedBrush}" />
             </Border>
         </Grid>
     </Border>

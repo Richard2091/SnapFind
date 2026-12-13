@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Frecency;
 using SnapFind.Platform.Win32;
@@ -16,16 +17,22 @@ public partial class ExplorerQuickMenuWindow : Window
 {
     private readonly ExplorerWindowService _explorerService;
     private readonly FrecencyStore _frecency;
+    private readonly ThemeManager _themeManager;
     private nint _hwnd;
     private nint _targetExplorerHwnd;
     private bool _isDesktop;
     private bool _allowClose;
 
-    public ExplorerQuickMenuWindow(ExplorerWindowService explorerService, FrecencyStore frecency)
+    public ExplorerQuickMenuWindow(
+        ExplorerWindowService explorerService,
+        FrecencyStore frecency,
+        ThemeManager themeManager)
     {
         InitializeComponent();
         _explorerService = explorerService;
         _frecency = frecency;
+        _themeManager = themeManager;
+        _themeManager.ThemeChanged += OnThemeChanged;
     }
 
     public void ForceCloseForExit()
@@ -38,7 +45,15 @@ public partial class ExplorerQuickMenuWindow : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        DwmBackdropHelper.ApplyBackdrop(_hwnd, SnapFindBackdropKind.Acrylic, darkMode: true);
+        DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
+    }
+
+    private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
+    {
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.ApplyBackdrop(_hwnd, backdropKind, isDarkMode);
+        }
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -59,6 +74,7 @@ public partial class ExplorerQuickMenuWindow : Window
             return;
         }
 
+        _themeManager.ThemeChanged -= OnThemeChanged;
         base.OnClosing(e);
     }
 

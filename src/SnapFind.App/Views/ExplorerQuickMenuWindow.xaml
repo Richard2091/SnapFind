@@ -10,8 +10,8 @@
         AllowsTransparency="False"
         ShowInTaskbar="False"
         Topmost="True"
-        Background="#C012151D"
-        Foreground="#F8FAFC"
+        Background="{DynamicResource SfMenuBgBrush}"
+        Foreground="{DynamicResource SfTextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
     <WindowChrome.WindowChrome>
         <WindowChrome GlassFrameThickness="-1"
@@ -35,10 +35,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#1CFFFFFF" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SfHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#24FFFFFF" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -47,20 +47,13 @@
         </Style>
     </Window.Resources>
 
-    <Border BorderThickness="1">
-        <Border.BorderBrush>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#38FFFFFF" Offset="0" />
-                <GradientStop Color="#14FFFFFF" Offset="0.5" />
-                <GradientStop Color="#24FFFFFF" Offset="1" />
-            </LinearGradientBrush>
-        </Border.BorderBrush>
+    <Border BorderThickness="1" BorderBrush="{DynamicResource SfWindowBorderBrush}">
 
         <StackPanel>
             <TextBlock Text="快速跳转目录"
                        FontSize="11"
                        FontWeight="SemiBold"
-                       Foreground="#60CDFF"
+                       Foreground="{DynamicResource SfAccentBrush}"
                        Margin="11,8,11,4" />
             <ListBox x:Name="MenuFolderList"
                      ItemContainerStyle="{StaticResource MenuRowStyle}"
@@ -75,10 +68,10 @@
                     <DataTemplate>
                         <StackPanel>
                             <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" FontSize="10" Foreground="#60CDFF" Margin="6,0,0,0" />
-                                <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" FontSize="10" Foreground="{DynamicResource SfAccentBrush}" Margin="6,0,0,0" />
+                                <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource SfTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                             </DockPanel>
-                            <TextBlock Text="{Binding Path}" FontSize="10.5" Foreground="#8A94A6" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Path}" FontSize="10.5" Foreground="{DynamicResource SfTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
