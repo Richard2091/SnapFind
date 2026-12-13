@@ -4,6 +4,17 @@ namespace SnapFind.Platform.Win32.Hooks;
 
 public sealed record BlankSpaceDoubleClickEvent(int ScreenX, int ScreenY, nint ExplorerHwnd, bool IsDesktop);
 
+public enum MiniPopupForwardedKey
+{
+    Backspace = 0,
+    Delete = 1,
+    Escape = 2,
+    Enter = 3,
+    Up = 4,
+    Down = 5,
+    Tab = 6
+}
+
 /// <summary>
 /// Dedicated native message-loop thread hosting WH_KEYBOARD_LL and WH_MOUSE_LL.
 /// Hook callbacks strictly complete in &lt; 1 ms by only writing to bounded Channels.
@@ -28,6 +39,14 @@ public sealed class LowLevelInputHookHost : IDisposable
     {
         FullMode = BoundedChannelFullMode.DropOldest
     });
+    private readonly Channel<MiniPopupForwardedKey> _miniKeyChannel = Channel.CreateBounded<MiniPopupForwardedKey>(new BoundedChannelOptions(32)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
+    private readonly Channel<char> _miniCharChannel = Channel.CreateBounded<char>(new BoundedChannelOptions(32)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
 
     private readonly CancellationTokenSource _cts = new();
     private Win32Native.LowLevelHookProc? _kbdProc;
@@ -37,6 +56,8 @@ public sealed class LowLevelInputHookHost : IDisposable
     private Thread? _hookThread;
     private uint _hookThreadId;
     private long _activeDialogHwnd;
+    private long _miniSearchHwnd;
+    private int _miniSearchVisible;
     private bool _disposed;
 
     public LowLevelInputHookHost(ExplorerBlankHitTester hitTester)
@@ -51,10 +72,18 @@ public sealed class LowLevelInputHookHost : IDisposable
     public event Action<nint>? DirectTypeTriggered;
     public event Action<BlankSpaceDoubleClickEvent>? BlankSpaceDoubleClicked;
     public event Action<nint>? QuickSwitchCtrlGPressed;
+    public event Action<MiniPopupForwardedKey>? MiniPopupKeyForwarded;
+    public event Action<char>? MiniPopupCharForwarded;
 
     public void SetActiveFileDialogHwnd(nint hwnd)
     {
         Interlocked.Exchange(ref _activeDialogHwnd, hwnd);
+    }
+
+    public void SetMiniSearchState(nint hwnd, bool isVisible)
+    {
+        Interlocked.Exchange(ref _miniSearchHwnd, hwnd);
+        Volatile.Write(ref _miniSearchVisible, isVisible ? 1 : 0);
     }
 
     public void Start()
@@ -71,6 +100,8 @@ public sealed class LowLevelInputHookHost : IDisposable
         _ = Task.Run(() => ConsumeDirectTypeAsync(_cts.Token));
         _ = Task.Run(() => ConsumeBlankClicksAsync(_cts.Token));
         _ = Task.Run(() => ConsumeCtrlGAsync(_cts.Token));
+        _ = Task.Run(() => ConsumeMiniKeysAsync(_cts.Token));
+        _ = Task.Run(() => ConsumeMiniCharsAsync(_cts.Token));
     }
 
     private void RunMessageLoop()
@@ -125,14 +156,57 @@ public sealed class LowLevelInputHookHost : IDisposable
                 }
 
                 // Explorer Direct-Typing (< 1 ms fast-path)
-                if (EnableExplorerDirectTyping && !ctrl && !alt && !win && TryMapAlphanumeric(kb.VkCode, out char ch))
+                if (EnableExplorerDirectTyping && !ctrl && !alt && !win)
                 {
-                    if (_keyBuffer.TryEnqueueDuringTransition(ch))
+                    if (_keyBuffer.IsTransitioning)
                     {
-                        return 1;
+                        if (kb.VkCode == Win32Native.VkBack && _keyBuffer.TryBackspaceDuringTransition())
+                        {
+                            return 1;
+                        }
+
+                        if (kb.VkCode == Win32Native.VkEscape)
+                        {
+                            _keyBuffer.CancelTransition();
+                            _miniKeyChannel.Writer.TryWrite(MiniPopupForwardedKey.Escape);
+                            return 1;
+                        }
+
+                        if (TryMapAlphanumeric(kb.VkCode, out char queuedChar) &&
+                            _keyBuffer.TryEnqueueDuringTransition(queuedChar))
+                        {
+                            return 1;
+                        }
                     }
 
-                    if (ExplorerFocusGuard.CheckForegroundFocus(out nint fgHwnd))
+                    // Fallback guard: if mini search popup is visible while Windows still holds focus on Explorer,
+                    // swallow Backspace/Delete/Navigation/Chars and forward to mini search so Explorer never navigates back.
+                    if (Volatile.Read(ref _miniSearchVisible) != 0)
+                    {
+                        nint miniHwnd = (nint)Interlocked.Read(ref _miniSearchHwnd);
+                        nint fg = Win32Native.GetForegroundWindow();
+                        if (fg != 0 && fg != miniHwnd)
+                        {
+                            string fgClass = Win32Native.GetWindowClassName(fg);
+                            if (ExplorerFocusGuard.IsEligibleForegroundClass(fgClass))
+                            {
+                                if (TryMapMiniPopupKey(kb.VkCode, out MiniPopupForwardedKey forwarded))
+                                {
+                                    _miniKeyChannel.Writer.TryWrite(forwarded);
+                                    return 1;
+                                }
+
+                                if (TryMapAlphanumeric(kb.VkCode, out char extraChar))
+                                {
+                                    _miniCharChannel.Writer.TryWrite(extraChar);
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
+
+                    if (TryMapAlphanumeric(kb.VkCode, out char ch) &&
+                        ExplorerFocusGuard.CheckForegroundFocus(out nint fgHwnd))
                     {
                         _keyBuffer.StartTransition(ch);
                         _directTypeChannel.Writer.TryWrite(fgHwnd);
@@ -195,6 +269,37 @@ public sealed class LowLevelInputHookHost : IDisposable
         return false;
     }
 
+    private static bool TryMapMiniPopupKey(uint vkCode, out MiniPopupForwardedKey key)
+    {
+        switch (vkCode)
+        {
+            case Win32Native.VkBack:
+                key = MiniPopupForwardedKey.Backspace;
+                return true;
+            case Win32Native.VkDelete:
+                key = MiniPopupForwardedKey.Delete;
+                return true;
+            case Win32Native.VkEscape:
+                key = MiniPopupForwardedKey.Escape;
+                return true;
+            case Win32Native.VkReturn:
+                key = MiniPopupForwardedKey.Enter;
+                return true;
+            case Win32Native.VkUp:
+                key = MiniPopupForwardedKey.Up;
+                return true;
+            case Win32Native.VkDown:
+                key = MiniPopupForwardedKey.Down;
+                return true;
+            case Win32Native.VkTab:
+                key = MiniPopupForwardedKey.Tab;
+                return true;
+            default:
+                key = default;
+                return false;
+        }
+    }
+
     private async Task ConsumeDirectTypeAsync(CancellationToken ct)
     {
         await foreach (nint fgHwnd in _directTypeChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -233,6 +338,22 @@ public sealed class LowLevelInputHookHost : IDisposable
         }
     }
 
+    private async Task ConsumeMiniKeysAsync(CancellationToken ct)
+    {
+        await foreach (MiniPopupForwardedKey key in _miniKeyChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            MiniPopupKeyForwarded?.Invoke(key);
+        }
+    }
+
+    private async Task ConsumeMiniCharsAsync(CancellationToken ct)
+    {
+        await foreach (char ch in _miniCharChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            MiniPopupCharForwarded?.Invoke(ch);
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -241,6 +362,8 @@ public sealed class LowLevelInputHookHost : IDisposable
         _directTypeChannel.Writer.TryComplete();
         _blankClickChannel.Writer.TryComplete();
         _ctrlGChannel.Writer.TryComplete();
+        _miniKeyChannel.Writer.TryComplete();
+        _miniCharChannel.Writer.TryComplete();
 
         if (_hookThreadId != 0)
         {

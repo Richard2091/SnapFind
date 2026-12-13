@@ -122,6 +122,10 @@ public partial class App : Application, IDisposable
         {
             _ = Dispatcher.InvokeAsync(() => _mainWindow.ShowLauncher(query));
         };
+        _miniWindow.VisibilityStateChanged += (hwnd, isVisible) =>
+        {
+            _inputHooks.SetMiniSearchState(hwnd, isVisible);
+        };
 
         _dialogTracker = new FileDialogTracker(_staWorker);
         _dialogTracker.ActiveDialogChanged += OnActiveDialogChanged;
@@ -130,6 +134,14 @@ public partial class App : Application, IDisposable
         _inputHooks.DirectTypeTriggered += explorerHwnd =>
         {
             _ = Dispatcher.InvokeAsync(() => _ = _miniWindow.ShowForExplorerAsync(explorerHwnd));
+        };
+        _inputHooks.MiniPopupKeyForwarded += key =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _miniWindow.HandleForwardedKey(key));
+        };
+        _inputHooks.MiniPopupCharForwarded += ch =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _miniWindow.HandleForwardedChar(ch));
         };
         _inputHooks.BlankSpaceDoubleClicked += evt =>
         {

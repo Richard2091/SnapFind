@@ -37,6 +37,24 @@ public sealed class HookAndExplorerTests
     }
 
     [Fact]
+    public void DirectTypeKeyBuffer_TryBackspaceDuringTransition_PopsLifoAndRemainsArmed()
+    {
+        var buffer = new DirectTypeKeyBuffer();
+        Assert.False(buffer.TryBackspaceDuringTransition());
+
+        buffer.StartTransition('y');
+        Assert.True(buffer.TryEnqueueDuringTransition('a'));
+        Assert.True(buffer.TryBackspaceDuringTransition());
+        Assert.True(buffer.TryBackspaceDuringTransition());
+        // Even once buffer becomes empty during transition, backspace stays swallowed while transitioning
+        Assert.True(buffer.TryBackspaceDuringTransition());
+        Assert.True(buffer.TryEnqueueDuringTransition('k'));
+
+        Assert.Equal("k", buffer.CompleteTransitionAndDrain());
+        Assert.False(buffer.TryBackspaceDuringTransition());
+    }
+
+    [Fact]
     public void DoubleClickTracker_ValidatesIntervalAndJitterBounds()
     {
         var tracker = new DoubleClickTracker();

@@ -13,15 +13,24 @@ internal static unsafe partial class Win32Native
     public const int WmKeyDown = 0x0100;
     public const int WmKeyUp = 0x0101;
     public const int WmLButtonDown = 0x0201;
+    public const int WmLButtonUp = 0x0202;
     public const int WmSysKeyDown = 0x0104;
+    public const int WmSettingChange = 0x001A;
     public const int WmQuit = 0x0012;
 
+    public const uint MkLButton = 0x0001;
     public const uint ModAlt = 0x0001;
     public const uint ModControl = 0x0002;
     public const uint ModShift = 0x0004;
     public const uint ModNoRepeat = 0x4000;
-    public const uint VkSpace = 0x20;
+    public const uint VkBack = 0x08;
+    public const uint VkTab = 0x09;
     public const uint VkReturn = 0x0D;
+    public const uint VkEscape = 0x1B;
+    public const uint VkSpace = 0x20;
+    public const uint VkUp = 0x26;
+    public const uint VkDown = 0x28;
+    public const uint VkDelete = 0x2E;
     public const int VkControl = 0x11;
     public const int VkMenu = 0x12; // Alt
     public const int VkLWin = 0x5B;
@@ -238,6 +247,23 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetForegroundWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool BringWindowToTop(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint SetActiveWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint SetFocus(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    public static partial void SwitchToThisWindow(nint hWnd, [MarshalAs(UnmanagedType.Bool)] bool fAltTab);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
 
     [LibraryImport("user32.dll")]
     public static partial uint GetWindowThreadProcessId(nint hwnd, out uint processId);

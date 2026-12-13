@@ -75,16 +75,32 @@ public sealed class ExplorerMiniSearchViewModel : INotifyPropertyChanged
     public event Action<string>? RequestExpandToMainLauncher;
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public async Task PrepareAsync(nint explorerHwnd, string initialText)
+    public void BeginSession(nint explorerHwnd, string initialText)
     {
         _explorerHwnd = explorerHwnd;
-        string? resolved = await _explorerService.GetActiveExplorerPathAsync(explorerHwnd).ConfigureAwait(true);
-        _scopePath = resolved ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        _scopePath = string.Empty;
         OnPropertyChanged(nameof(ScopeLabel));
 
         _queryText = initialText;
         OnPropertyChanged(nameof(QueryText));
-        await SearchScopedAsync(initialText).ConfigureAwait(true);
+        Items.Clear();
+        SelectedItem = null;
+    }
+
+    public async Task ResolveScopeAndSearchAsync()
+    {
+        nint explorerHwnd = _explorerHwnd;
+        string? resolved = await _explorerService.GetActiveExplorerPathAsync(explorerHwnd).ConfigureAwait(true);
+        _scopePath = resolved ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        OnPropertyChanged(nameof(ScopeLabel));
+
+        await SearchScopedAsync(_queryText).ConfigureAwait(true);
+    }
+
+    public async Task PrepareAsync(nint explorerHwnd, string initialText)
+    {
+        BeginSession(explorerHwnd, initialText);
+        await ResolveScopeAndSearchAsync().ConfigureAwait(true);
     }
 
     public async Task SearchScopedAsync(string rawQuery)

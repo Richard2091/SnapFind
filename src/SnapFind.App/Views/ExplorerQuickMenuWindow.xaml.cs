@@ -104,6 +104,7 @@ public partial class ExplorerQuickMenuWindow : Window
         Top = Math.Clamp(yDip + 4, work.Top + 6, work.Bottom - 260);
 
         Show();
+        DwmBackdropHelper.ForceActivateWindow(_hwnd);
         Activate();
         MenuFolderList.Focus();
     }

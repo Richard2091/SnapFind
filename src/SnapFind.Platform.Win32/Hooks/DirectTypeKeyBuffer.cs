@@ -9,7 +9,7 @@ namespace SnapFind.Platform.Win32.Hooks;
 public sealed class DirectTypeKeyBuffer
 {
     private readonly Lock _lock = new();
-    private readonly Queue<char> _queue = new(16);
+    private readonly List<char> _chars = new(16);
     private bool _isTransitioning;
 
     public bool IsTransitioning
@@ -27,8 +27,8 @@ public sealed class DirectTypeKeyBuffer
     {
         lock (_lock)
         {
-            _queue.Clear();
-            _queue.Enqueue(initialChar);
+            _chars.Clear();
+            _chars.Add(initialChar);
             _isTransitioning = true;
         }
     }
@@ -42,9 +42,27 @@ public sealed class DirectTypeKeyBuffer
                 return false;
             }
 
-            if (_queue.Count < 32)
+            if (_chars.Count < 32)
             {
-                _queue.Enqueue(ch);
+                _chars.Add(ch);
+            }
+
+            return true;
+        }
+    }
+
+    public bool TryBackspaceDuringTransition()
+    {
+        lock (_lock)
+        {
+            if (!_isTransitioning)
+            {
+                return false;
+            }
+
+            if (_chars.Count > 0)
+            {
+                _chars.RemoveAt(_chars.Count - 1);
             }
 
             return true;
@@ -56,17 +74,18 @@ public sealed class DirectTypeKeyBuffer
         lock (_lock)
         {
             _isTransitioning = false;
-            if (_queue.Count == 0)
+            if (_chars.Count == 0)
             {
                 return string.Empty;
             }
 
-            var sb = new StringBuilder(_queue.Count);
-            while (_queue.Count > 0)
+            var sb = new StringBuilder(_chars.Count);
+            foreach (char ch in _chars)
             {
-                sb.Append(_queue.Dequeue());
+                sb.Append(ch);
             }
 
+            _chars.Clear();
             return sb.ToString();
         }
     }
@@ -76,7 +95,7 @@ public sealed class DirectTypeKeyBuffer
         lock (_lock)
         {
             _isTransitioning = false;
-            _queue.Clear();
+            _chars.Clear();
         }
     }
 }

@@ -127,6 +127,53 @@ public static unsafe class DwmBackdropHelper
         }
     }
 
+    /// <summary>
+    /// Reliably promotes a tool or popup window to foreground even when invoked asynchronously from a low-level hook.
+    /// </summary>
+    public static bool ForceActivateWindow(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+
+        nint fg = Win32Native.GetForegroundWindow();
+        if (fg == hwnd)
+        {
+            _ = Win32Native.BringWindowToTop(hwnd);
+            _ = Win32Native.SetActiveWindow(hwnd);
+            return true;
+        }
+
+        uint fgTid = fg != 0 ? Win32Native.GetWindowThreadProcessId(fg, out _) : 0;
+        uint curTid = Win32Native.GetCurrentThreadId();
+        bool attached = false;
+
+        if (fgTid != 0 && fgTid != curTid)
+        {
+            attached = Win32Native.AttachThreadInput(fgTid, curTid, true);
+        }
+
+        try
+        {
+            _ = Win32Native.BringWindowToTop(hwnd);
+            _ = Win32Native.SetForegroundWindow(hwnd);
+            _ = Win32Native.SetActiveWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                _ = Win32Native.AttachThreadInput(fgTid, curTid, false);
+            }
+        }
+
+        if (Win32Native.GetForegroundWindow() != hwnd)
+        {
+            Win32Native.SwitchToThisWindow(hwnd, true);
+            _ = Win32Native.SetForegroundWindow(hwnd);
+        }
+
+        return Win32Native.GetForegroundWindow() == hwnd;
+    }
+
     public static (double LeftDip, double TopDip, double WidthDip, double HeightDip)? GetWindowBoundsDip(nint hwnd)
     {
         if (hwnd == 0) return null;

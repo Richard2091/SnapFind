@@ -121,6 +121,7 @@ public partial class MainWindow : Window, IDisposable
         CenterOnPrimaryUpperThird();
         Opacity = 0;
         Show();
+        DwmBackdropHelper.ForceActivateWindow(new WindowInteropHelper(this).Handle);
         Activate();
         SearchBox.Focus();
         if (prefillQuery is not null)

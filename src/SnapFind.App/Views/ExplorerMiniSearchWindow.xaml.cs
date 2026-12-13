@@ -22,9 +22,12 @@ public partial class ExplorerMiniSearchWindow : Window
         _keyBuffer = keyBuffer;
         DataContext = _vm;
 
+        IsVisibleChanged += (_, _) => VisibilityStateChanged?.Invoke(_hwnd, IsVisible);
         _vm.RequestCloseAndRestoreFocus += CloseAndRestoreExplorer;
         TextCompositionManager.AddPreviewTextInputUpdateHandler(MiniSearchBox, OnImePreEditUpdate);
     }
+
+    public event Action<nint, bool>? VisibilityStateChanged;
 
     public void ForceCloseForExit()
     {
@@ -64,16 +67,143 @@ public partial class ExplorerMiniSearchWindow : Window
 
     public async Task ShowForExplorerAsync(nint explorerHwnd)
     {
-        PositionAtExplorerBottomRight(explorerHwnd);
-        Show();
-        Activate();
-
-        // Drain all rapid keystrokes buffered during the activation transition in strict FIFO order.
+        // Drain all rapid keystrokes buffered during activation before showing the window so
+        // focus transfer and UI state start immediately without waiting for COM scope resolution.
         string initial = _keyBuffer.CompleteTransitionAndDrain();
-        await _vm.PrepareAsync(explorerHwnd, initial).ConfigureAwait(true);
+        _vm.BeginSession(explorerHwnd, initial);
 
+        PositionAtExplorerBottomRight(explorerHwnd);
+        VisibilityStateChanged?.Invoke(_hwnd, true);
+        Show();
+        VisibilityStateChanged?.Invoke(_hwnd, true);
+
+        DwmBackdropHelper.ForceActivateWindow(_hwnd);
+        Activate();
         MiniSearchBox.Focus();
+        Keyboard.Focus(MiniSearchBox);
         MiniSearchBox.CaretIndex = MiniSearchBox.Text.Length;
+
+        await _vm.ResolveScopeAndSearchAsync().ConfigureAwait(true);
+
+        if (IsVisible)
+        {
+            DwmBackdropHelper.ForceActivateWindow(_hwnd);
+            MiniSearchBox.Focus();
+            Keyboard.Focus(MiniSearchBox);
+        }
+    }
+
+    public void HandleForwardedKey(MiniPopupForwardedKey key)
+    {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        DwmBackdropHelper.ForceActivateWindow(_hwnd);
+        Activate();
+        MiniSearchBox.Focus();
+        Keyboard.Focus(MiniSearchBox);
+
+        switch (key)
+        {
+            case MiniPopupForwardedKey.Backspace:
+                ApplyBackspaceInBox();
+                break;
+            case MiniPopupForwardedKey.Delete:
+                ApplyDeleteInBox();
+                break;
+            case MiniPopupForwardedKey.Escape:
+                CloseAndRestoreExplorer();
+                break;
+            case MiniPopupForwardedKey.Enter:
+                _vm.ExecuteSelected();
+                break;
+            case MiniPopupForwardedKey.Up:
+                _vm.MoveSelection(-1);
+                if (_vm.SelectedItem is not null) MiniResultsList.ScrollIntoView(_vm.SelectedItem);
+                break;
+            case MiniPopupForwardedKey.Down:
+                _vm.MoveSelection(+1);
+                if (_vm.SelectedItem is not null) MiniResultsList.ScrollIntoView(_vm.SelectedItem);
+                break;
+            case MiniPopupForwardedKey.Tab:
+                Hide();
+                _vm.ExpandToMainLauncher();
+                break;
+        }
+    }
+
+    public void HandleForwardedChar(char ch)
+    {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        DwmBackdropHelper.ForceActivateWindow(_hwnd);
+        Activate();
+        MiniSearchBox.Focus();
+        Keyboard.Focus(MiniSearchBox);
+
+        string text = MiniSearchBox.Text ?? string.Empty;
+        int start = Math.Clamp(MiniSearchBox.SelectionStart, 0, text.Length);
+        int len = Math.Clamp(MiniSearchBox.SelectionLength, 0, text.Length - start);
+        string updated = string.Concat(text.AsSpan(0, start), new ReadOnlySpan<char>(in ch), text.AsSpan(start + len));
+        MiniSearchBox.Text = updated;
+        MiniSearchBox.CaretIndex = start + 1;
+    }
+
+    private void ApplyBackspaceInBox()
+    {
+        string text = MiniSearchBox.Text ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        int selLen = MiniSearchBox.SelectionLength;
+        if (selLen > 0)
+        {
+            int start = Math.Clamp(MiniSearchBox.SelectionStart, 0, text.Length);
+            int len = Math.Clamp(selLen, 0, text.Length - start);
+            MiniSearchBox.Text = text.Remove(start, len);
+            MiniSearchBox.CaretIndex = start;
+            return;
+        }
+
+        int caret = Math.Clamp(MiniSearchBox.CaretIndex, 0, text.Length);
+        if (caret > 0)
+        {
+            MiniSearchBox.Text = text.Remove(caret - 1, 1);
+            MiniSearchBox.CaretIndex = caret - 1;
+        }
+    }
+
+    private void ApplyDeleteInBox()
+    {
+        string text = MiniSearchBox.Text ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        int selLen = MiniSearchBox.SelectionLength;
+        if (selLen > 0)
+        {
+            int start = Math.Clamp(MiniSearchBox.SelectionStart, 0, text.Length);
+            int len = Math.Clamp(selLen, 0, text.Length - start);
+            MiniSearchBox.Text = text.Remove(start, len);
+            MiniSearchBox.CaretIndex = start;
+            return;
+        }
+
+        int caret = Math.Clamp(MiniSearchBox.CaretIndex, 0, text.Length);
+        if (caret < text.Length)
+        {
+            MiniSearchBox.Text = text.Remove(caret, 1);
+            MiniSearchBox.CaretIndex = caret;
+        }
     }
 
     private void PositionAtExplorerBottomRight(nint explorerHwnd)
@@ -132,6 +262,10 @@ public partial class ExplorerMiniSearchWindow : Window
         else if (e.Key == Key.Escape)
         {
             CloseAndRestoreExplorer();
+            e.Handled = true;
+        }
+        else if ((e.Key == Key.Back || e.Key == Key.Delete) && string.IsNullOrEmpty(MiniSearchBox.Text))
+        {
             e.Handled = true;
         }
         else if (e.Key == Key.Tab || (e.Key == Key.Right && MiniSearchBox.CaretIndex == MiniSearchBox.Text.Length))
