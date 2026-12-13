@@ -62,6 +62,8 @@ internal static unsafe partial class Win32Native
     public const uint ShgfiUseFileAttributes = 0x000000010;
     public const uint FileAttributeNormal = 0x00000080;
     public const uint FileAttributeDirectory = 0x00000010;
+    public const uint SeeMaskInvokeIdList = 0x0000000C;
+    public const int SwShow = 5;
 
     public const uint EventSystemForeground = 0x0003;
     public const uint EventObjectCreate = 0x8000;
@@ -244,6 +246,26 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     public static partial nint LoadIconW(nint hInstance, nint lpIconName);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ShellExecuteInfoW
+    {
+        public int cbSize;
+        public uint fMask;
+        public nint hwnd;
+        public char* lpVerb;
+        public char* lpFile;
+        public char* lpParameters;
+        public char* lpDirectory;
+        public int nShow;
+        public nint hInstApp;
+        public nint lpIDList;
+        public char* lpClass;
+        public nint hkeyClass;
+        public uint dwHotKey;
+        public nint hIconOrMonitor;
+        public nint hProcess;
+    }
+
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint SHGetFileInfoW(
         string pszPath,
@@ -251,6 +273,10 @@ internal static unsafe partial class Win32Native
         ref ShFileInfoW psfi,
         uint cbSizeFileInfo,
         uint uFlags);
+
+    [LibraryImport("shell32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ShellExecuteExW(ref ShellExecuteInfoW pExecInfo);
 
     [LibraryImport("user32.dll")]
     public static partial nint GetForegroundWindow();

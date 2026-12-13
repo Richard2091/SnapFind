@@ -237,6 +237,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void HideLauncher()
     {
+        _vm.CloseActionMenu();
         Hide();
     }
 
@@ -257,6 +258,54 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnSearchBoxPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (TryHandleActionShortcuts(e))
+        {
+            return;
+        }
+
+        if (_vm.IsActionMenuOpen)
+        {
+            if (e.Key == Key.Down)
+            {
+                _vm.MoveActionSelection(+1);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Up)
+            {
+                _vm.MoveActionSelection(-1);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                _ = _vm.ExecuteSelectedActionAsync();
+                e.Handled = true;
+            }
+            else if (e.Key is Key.Escape or Key.Left or Key.Tab)
+            {
+                _vm.CloseActionMenu();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (e.Key == Key.Tab && _vm.SelectedItem is not null)
+        {
+            _vm.OpenActionMenu();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Right
+            && _vm.SelectedItem is not null
+            && SearchBox.SelectionLength == 0
+            && SearchBox.CaretIndex == SearchBox.Text.Length)
+        {
+            _vm.OpenActionMenu();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Down)
         {
             _vm.MoveSelection(+1);
@@ -290,17 +339,134 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnResultsPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (TryHandleActionShortcuts(e))
+        {
+            return;
+        }
+
+        if (e.Key is Key.Tab or Key.Right && _vm.SelectedItem is not null && !_vm.IsActionMenuOpen)
+        {
+            _vm.OpenActionMenu();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Enter)
         {
-            bool reveal = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
-            _ = _vm.ExecuteSelectedAsync(reveal);
+            if (_vm.IsActionMenuOpen)
+            {
+                _ = _vm.ExecuteSelectedActionAsync();
+            }
+            else
+            {
+                bool reveal = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+                _ = _vm.ExecuteSelectedAsync(reveal);
+            }
+
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
-            HideLauncher();
+            if (_vm.IsActionMenuOpen)
+            {
+                _vm.CloseActionMenu();
+            }
+            else
+            {
+                HideLauncher();
+            }
+
             e.Handled = true;
         }
+    }
+
+    private void OnResultsMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject dep)
+        {
+            var container = ItemsControl.ContainerFromElement(ResultsList, dep) as ListBoxItem;
+            if (container?.DataContext is LauncherResultItemVm vm)
+            {
+                _vm.SelectedItem = vm;
+            }
+        }
+
+        if (_vm.SelectedItem is not null)
+        {
+            _vm.OpenActionMenu();
+            SearchBox.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void OnActionListClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_vm.SelectedAction is not null)
+        {
+            _ = _vm.ExecuteSelectedActionAsync();
+            SearchBox.Focus();
+        }
+    }
+
+    private void OnActionsPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _ = _vm.ExecuteSelectedActionAsync();
+            SearchBox.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Escape or Key.Left or Key.Tab)
+        {
+            _vm.CloseActionMenu();
+            SearchBox.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private bool TryHandleActionShortcuts(KeyEventArgs e)
+    {
+        if (_vm.SelectedItem is null) return false;
+
+        ModifierKeys mods = Keyboard.Modifiers;
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (key == Key.Enter && mods == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            _ = _vm.ExecuteActionAsync("run_as_admin");
+            e.Handled = true;
+            return true;
+        }
+
+        if (key == Key.Enter && mods == ModifierKeys.Alt)
+        {
+            _ = _vm.ExecuteActionAsync("properties");
+            e.Handled = true;
+            return true;
+        }
+
+        if (key == Key.C && mods == ModifierKeys.Control && SearchBox.SelectionLength == 0)
+        {
+            _ = _vm.ExecuteActionAsync("copy_path");
+            e.Handled = true;
+            return true;
+        }
+
+        if (key == Key.T && mods == ModifierKeys.Control)
+        {
+            _ = _vm.ExecuteActionAsync("open_terminal");
+            e.Handled = true;
+            return true;
+        }
+
+        if (key == Key.D && mods == ModifierKeys.Control)
+        {
+            _ = _vm.ExecuteActionAsync("toggle_favorite");
+            e.Handled = true;
+            return true;
+        }
+
+        return false;
     }
 
     private void OnResultDoubleClick(object sender, MouseButtonEventArgs e)

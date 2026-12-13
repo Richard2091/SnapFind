@@ -13,6 +13,7 @@ using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
+using SnapFind.Platform.Win32;
 using SnapFind.Protocol;
 
 namespace SnapFind.App.ViewModels;
@@ -27,10 +28,13 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     private readonly SnapFindIpcClient _ipcClient;
     private readonly string _pipeName;
     private readonly Func<IReadOnlyList<string>>? _getDegradationLogs;
+    private readonly Func<IReadOnlyList<string>>? _getFavoriteFolders;
 
     private CancellationTokenSource? _searchCts;
     private string _queryText = string.Empty;
     private LauncherResultItemVm? _selectedItem;
+    private LauncherActionItem? _selectedAction;
+    private bool _isActionMenuOpen;
     private string _latencyText = string.Empty;
     private string _statusBannerText = string.Empty;
     private bool _showStatusBanner;
@@ -48,7 +52,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         WpfIconCache iconCache,
         SnapFindIpcClient ipcClient,
         string pipeName,
-        Func<IReadOnlyList<string>>? getDegradationLogs = null)
+        Func<IReadOnlyList<string>>? getDegradationLogs = null,
+        Func<IReadOnlyList<string>>? getFavoriteFolders = null)
     {
         _dispatcher = dispatcher;
         _orchestrator = orchestrator;
@@ -58,6 +63,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         _ipcClient = ipcClient;
         _pipeName = pipeName;
         _getDegradationLogs = getDegradationLogs;
+        _getFavoriteFolders = getFavoriteFolders;
 
         _ipcClient.ConnectionStateChanged += OnIpcStateChanged;
         _ipcClient.IndexProgressReceived += OnIndexProgress;
@@ -65,6 +71,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     }
 
     public ObservableCollection<LauncherResultItemVm> Results { get; } = [];
+    public ObservableCollection<LauncherActionItem> ActiveActions { get; } = [];
 
     public string QueryText
     {
@@ -74,6 +81,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             if (_queryText != value)
             {
                 _queryText = value;
+                CloseActionMenu();
                 OnPropertyChanged();
                 TriggerSearch(value);
             }
@@ -88,6 +96,33 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             if (!ReferenceEquals(_selectedItem, value))
             {
                 _selectedItem = value;
+                CloseActionMenu();
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool IsActionMenuOpen
+    {
+        get => _isActionMenuOpen;
+        private set
+        {
+            if (_isActionMenuOpen != value)
+            {
+                _isActionMenuOpen = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public LauncherActionItem? SelectedAction
+    {
+        get => _selectedAction;
+        set
+        {
+            if (!ReferenceEquals(_selectedAction, value))
+            {
+                _selectedAction = value;
                 OnPropertyChanged();
             }
         }
@@ -165,6 +200,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     public event Action? RequestHide;
     public event Action? RequestShutdown;
     public event Action? RequestOpenSettings;
+    public event Action<string>? RequestToggleFavoriteFolder;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void RefreshInitialHotItems()
@@ -190,6 +226,145 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         int idx = SelectedItem is null ? -1 : Results.IndexOf(SelectedItem);
         int next = idx < 0 ? 0 : (idx + delta + Results.Count) % Results.Count;
         SelectedItem = Results[next];
+    }
+
+    public void OpenActionMenu()
+    {
+        LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
+        if (item is null) return;
+        SelectedItem = item;
+
+        bool isFavorite = item.IsDir && IsFavoriteFolder(item.ItemKey);
+        IReadOnlyList<LauncherActionItem> actions = LauncherActionModel.BuildActionsForItem(
+            item.ItemKey,
+            item.IsDir,
+            item.SourceKind,
+            isFavorite);
+
+        ActiveActions.Clear();
+        foreach (LauncherActionItem action in actions)
+        {
+            ActiveActions.Add(action);
+        }
+
+        SelectedAction = ActiveActions.FirstOrDefault();
+        IsActionMenuOpen = ActiveActions.Count > 0;
+    }
+
+    public void CloseActionMenu()
+    {
+        if (!IsActionMenuOpen) return;
+        IsActionMenuOpen = false;
+        ActiveActions.Clear();
+        SelectedAction = null;
+    }
+
+    public void ToggleActionMenu()
+    {
+        if (IsActionMenuOpen)
+        {
+            CloseActionMenu();
+        }
+        else
+        {
+            OpenActionMenu();
+        }
+    }
+
+    public void MoveActionSelection(int delta)
+    {
+        if (!IsActionMenuOpen || ActiveActions.Count == 0) return;
+        int idx = SelectedAction is null ? -1 : ActiveActions.IndexOf(SelectedAction);
+        int next = idx < 0 ? 0 : (idx + delta + ActiveActions.Count) % ActiveActions.Count;
+        SelectedAction = ActiveActions[next];
+    }
+
+    public Task ExecuteSelectedActionAsync()
+    {
+        LauncherActionItem? action = SelectedAction ?? ActiveActions.FirstOrDefault();
+        return action is null ? Task.CompletedTask : ExecuteActionAsync(action.ActionId);
+    }
+
+    public async Task ExecuteActionAsync(string actionId)
+    {
+        LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
+        if (item is null) return;
+
+        switch (actionId)
+        {
+            case "open":
+                CloseActionMenu();
+                await ExecuteSelectedAsync(revealInExplorer: false).ConfigureAwait(true);
+                return;
+
+            case "reveal":
+                CloseActionMenu();
+                await ExecuteSelectedAsync(revealInExplorer: true).ConfigureAwait(true);
+                return;
+
+            case "copy_path":
+                Clipboard.SetText(item.ItemKey);
+                CloseActionMenu();
+                StatusBannerText = "已复制路径到剪贴板";
+                ShowStatusBanner = true;
+                return;
+
+            case "open_terminal":
+                if (FrecencyStore.IsLocalFileSystemPath(item.ItemKey) && ShellActionHelper.OpenTerminalInDirectory(item.ItemKey))
+                {
+                    CloseActionMenu();
+                    RequestHide?.Invoke();
+                }
+                else
+                {
+                    StatusBannerText = "无法在目标路径打开终端";
+                    ShowStatusBanner = true;
+                }
+                return;
+
+            case "run_as_admin":
+                if (FrecencyStore.IsLocalFileSystemPath(item.ItemKey) && !item.IsDir)
+                {
+                    CloseActionMenu();
+                    if (ShellActionHelper.RunElevated(item.ItemKey))
+                    {
+                        _ = _frecency.RecordLaunchAsync(item.ItemKey, item.Title, item.Subtitle, item.IsDir, item.SourceKind);
+                        RequestHide?.Invoke();
+                    }
+                }
+                return;
+
+            case "properties":
+                if (FrecencyStore.IsLocalFileSystemPath(item.ItemKey))
+                {
+                    CloseActionMenu();
+                    ShellActionHelper.ShowFileProperties(item.ItemKey);
+                }
+                return;
+
+            case "toggle_favorite":
+                if (item.IsDir && FrecencyStore.IsLocalFileSystemPath(item.ItemKey))
+                {
+                    RequestToggleFavoriteFolder?.Invoke(item.ItemKey);
+                    bool nowFavorite = IsFavoriteFolder(item.ItemKey);
+                    StatusBannerText = nowFavorite ? "已添加到收藏目录" : "已移出收藏目录";
+                    ShowStatusBanner = true;
+                    if (IsActionMenuOpen)
+                    {
+                        OpenActionMenu();
+                    }
+                }
+                return;
+        }
+    }
+
+    private bool IsFavoriteFolder(string path)
+    {
+        IReadOnlyList<string>? favorites = _getFavoriteFolders?.Invoke();
+        if (favorites is null || favorites.Count == 0) return false;
+
+        string normalized = path.TrimEnd('\\');
+        return favorites.Any(f => string.Equals(f.TrimEnd('\\'), normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task ExecuteSelectedAsync(bool revealInExplorer = false)

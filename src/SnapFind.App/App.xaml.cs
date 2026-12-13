@@ -85,7 +85,20 @@ public partial class App : Application, IDisposable
         _metadataEnricher = new LazyMetadataEnricher();
         _iconCache = new WpfIconCache();
 
-        string pipeName = $"SnapFind.Ipc.v1.{Environment.ProcessId}";
+        bool useSharedPipe = await ElevatedTaskManager.IsSharedPipeReachableAsync().ConfigureAwait(true);
+        if (!useSharedPipe && ElevatedTaskManager.IsTaskInstalled())
+        {
+            ElevatedTaskManager.TryStartScheduledTask();
+            for (int attempt = 0; attempt < 4 && !useSharedPipe; attempt++)
+            {
+                await Task.Delay(150).ConfigureAwait(true);
+                useSharedPipe = await ElevatedTaskManager.IsSharedPipeReachableAsync().ConfigureAwait(true);
+            }
+        }
+
+        string pipeName = useSharedPipe
+            ? ElevatedTaskManager.SharedPipeName
+            : $"SnapFind.Ipc.v1.{Environment.ProcessId}";
         _ipcClient = new SnapFindIpcClient(pipeName);
 
         var pluginContext = new AppPluginContext(paths.DataDirectory);
@@ -116,10 +129,12 @@ public partial class App : Application, IDisposable
             _iconCache,
             _ipcClient,
             pipeName,
-            _staWorker.GetRecentDegradationLogs);
+            _staWorker.GetRecentDegradationLogs,
+            () => _currentSettings.FavoriteFolders);
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
         _viewModel.RequestOpenSettings += OpenSettingsWindow;
+        _viewModel.RequestToggleFavoriteFolder += ToggleFavoriteFolder;
 
         _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset);
         _mainWindow.RequestOpenSettings += OpenSettingsWindow;
@@ -196,9 +211,17 @@ public partial class App : Application, IDisposable
         _inputHooks.Start();
         _mainWindow.ShowLauncher();
 
-        // Launch --standalone backend service & start background auto-reconnect.
-        ServiceLaunchResult launchResult = StandaloneServiceLauncher.LaunchStandalone(pipeName, requestElevation: true);
-        _viewModel.NotifyServiceLaunchResult(launchResult);
+        // Launch --standalone backend service (unless shared elevated task pipe is active) & auto-reconnect.
+        if (useSharedPipe)
+        {
+            _viewModel.NotifyServiceLaunchResult(new ServiceLaunchResult(ServiceLaunchStatus.Launched));
+        }
+        else
+        {
+            ServiceLaunchResult launchResult = StandaloneServiceLauncher.LaunchStandalone(pipeName, requestElevation: true);
+            _viewModel.NotifyServiceLaunchResult(launchResult);
+        }
+
         _ipcClient.StartAutoReconnect();
     }
 
@@ -265,11 +288,42 @@ public partial class App : Application, IDisposable
                 UpdateSettings,
                 _themeManager,
                 _ipcClient,
-                TriggerReindex);
+                TriggerReindex,
+                ElevatedTaskManager.IsTaskInstalled,
+                report =>
+                {
+                    (_, string message) = ElevatedTaskManager.InstallAndStartElevatedTask();
+                    report(message);
+                },
+                report =>
+                {
+                    (_, string message) = ElevatedTaskManager.UninstallElevatedTask();
+                    report(message);
+                });
             _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager);
         }
 
         _settingsWindow.ShowAndActivate();
+    }
+
+    private void ToggleFavoriteFolder(string path)
+    {
+        string normalized = path.Trim().TrimEnd('\\');
+        if (string.IsNullOrEmpty(normalized)) return;
+
+        var list = _currentSettings.FavoriteFolders.ToList();
+        int existingIndex = list.FindIndex(f => string.Equals(f.TrimEnd('\\'), normalized, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex >= 0)
+        {
+            list.RemoveAt(existingIndex);
+        }
+        else
+        {
+            list.Add(path.Trim());
+        }
+
+        UpdateSettings(_currentSettings with { FavoriteFolders = list });
+        _settingsViewModel?.RefreshAll();
     }
 
     private void UpdateSettings(AppSettings updated)

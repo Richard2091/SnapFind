@@ -52,6 +52,33 @@ public sealed class SearchOrchestrator
         _extensionPlugins = extensionPlugins ?? [];
     }
 
+    public static void ParseFilterPrefix(string rawTrimmed, out string effectiveQuery, out SearchFilter filter)
+    {
+        if (rawTrimmed.StartsWith("folder:", StringComparison.OrdinalIgnoreCase))
+        {
+            filter = SearchFilter.Folder;
+            effectiveQuery = rawTrimmed["folder:".Length..].Trim();
+            return;
+        }
+
+        if (rawTrimmed.StartsWith("f:", StringComparison.OrdinalIgnoreCase))
+        {
+            filter = SearchFilter.Folder;
+            effectiveQuery = rawTrimmed["f:".Length..].Trim();
+            return;
+        }
+
+        if (rawTrimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            filter = SearchFilter.File;
+            effectiveQuery = rawTrimmed["file:".Length..].Trim();
+            return;
+        }
+
+        filter = SearchFilter.All;
+        effectiveQuery = rawTrimmed;
+    }
+
     public async Task SearchProgressiveAsync(
         string rawQuery,
         Action<SearchBatchResult> onBatch,
@@ -60,7 +87,9 @@ public sealed class SearchOrchestrator
         ArgumentNullException.ThrowIfNull(onBatch);
         long start = Stopwatch.GetTimestamp();
         string trimmed = rawQuery.Trim();
-        bool isCommandPrefix = trimmed.StartsWith('=') || trimmed.StartsWith('>');
+        ParseFilterPrefix(trimmed, out string effectiveQuery, out SearchFilter filter);
+        bool hasFilterPrefix = filter != SearchFilter.All;
+        bool isCommandPrefix = !hasFilterPrefix && (trimmed.StartsWith('=') || trimmed.StartsWith('>'));
 
         var merged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
 
@@ -69,10 +98,14 @@ public sealed class SearchOrchestrator
         // ---------------------------------------------------------------------
         IReadOnlyList<HotMatch> hotHits = isCommandPrefix
             ? []
-            : _frecency.QueryHot(trimmed, maxResults: 25);
+            : _frecency.QueryHot(effectiveQuery, maxResults: 25);
 
         foreach (HotMatch hot in hotHits)
         {
+            if (hasFilterPrefix && !FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (filter == SearchFilter.Folder && !hot.Entry.IsDir) continue;
+            if (filter == SearchFilter.File && hot.Entry.IsDir) continue;
+
             var item = new UnifiedSearchItem(
                 hot.Entry.ItemKey,
                 hot.Entry.Title,
@@ -80,21 +113,25 @@ public sealed class SearchOrchestrator
                 hot.Entry.IsDir,
                 hot.Score,
                 hot.Entry.Kind,
-                ComputeSimpleRanges(hot.Entry.Title, trimmed));
+                ComputeSimpleRanges(hot.Entry.Title, effectiveQuery));
             merged[item.ItemKey] = item;
         }
 
-        List<UnifiedSearchItem> builtInItems = await QueryPluginsSafeAsync(_builtInPlugins, rawQuery, trimmed, cancellationToken)
-            .ConfigureAwait(false);
-        MergeItems(merged, builtInItems);
+        if (!hasFilterPrefix)
+        {
+            List<UnifiedSearchItem> builtInItems = await QueryPluginsSafeAsync(_builtInPlugins, rawQuery, trimmed, cancellationToken)
+                .ConfigureAwait(false);
+            MergeItems(merged, builtInItems);
+        }
 
+        bool isFinalBatch1 = isCommandPrefix || string.IsNullOrEmpty(effectiveQuery) || _ipcClient?.ConnectionState != IpcConnectionState.Connected;
         onBatch(new SearchBatchResult(
             BatchNumber: 1,
             Items: TopSorted(merged),
             ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
-            IsFinal: isCommandPrefix || string.IsNullOrEmpty(trimmed) || _ipcClient?.ConnectionState != IpcConnectionState.Connected));
+            IsFinal: isFinalBatch1));
 
-        if (isCommandPrefix || string.IsNullOrEmpty(trimmed))
+        if (isCommandPrefix || string.IsNullOrEmpty(effectiveQuery))
         {
             return;
         }
@@ -110,7 +147,7 @@ public sealed class SearchOrchestrator
 
             try
             {
-                SearchResponse resp = await _ipcClient.SearchAsync(new SearchRequest(trimmed, MaxResults: 150), ipcCts.Token)
+                SearchResponse resp = await _ipcClient.SearchAsync(new SearchRequest(effectiveQuery, MaxResults: 150, Filter: filter), ipcCts.Token)
                     .ConfigureAwait(false);
 
                 foreach (SearchResultDto dto in resp.Items)
@@ -119,7 +156,7 @@ public sealed class SearchOrchestrator
                     serviceConfirmedKeys.Add(fullPath);
 
                     double frecencyBoost = _frecency.GetBoost(fullPath);
-                    double exactBonus = string.Equals(Path.GetFileNameWithoutExtension(dto.Name), trimmed, StringComparison.OrdinalIgnoreCase) ? 150 : 0;
+                    double exactBonus = string.Equals(Path.GetFileNameWithoutExtension(dto.Name), effectiveQuery, StringComparison.OrdinalIgnoreCase) ? 150 : 0;
                     double finalScore = dto.BaseScore + frecencyBoost + exactBonus;
 
                     var candidate = new UnifiedSearchItem(
@@ -153,7 +190,7 @@ public sealed class SearchOrchestrator
                     BatchNumber: 2,
                     Items: TopSorted(merged),
                     ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
-                    IsFinal: _extensionPlugins.Count == 0));
+                    IsFinal: hasFilterPrefix || _extensionPlugins.Count == 0));
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -168,7 +205,7 @@ public sealed class SearchOrchestrator
         // ---------------------------------------------------------------------
         // Batch 3 (async, 500 ms timeout + circuit breaker): Extension plugins
         // ---------------------------------------------------------------------
-        if (_extensionPlugins.Count > 0)
+        if (!hasFilterPrefix && _extensionPlugins.Count > 0)
         {
             List<UnifiedSearchItem> extItems = await QueryPluginsSafeAsync(_extensionPlugins, rawQuery, trimmed, cancellationToken)
                 .ConfigureAwait(false);

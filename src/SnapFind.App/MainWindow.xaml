@@ -215,10 +215,16 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Rectangle Grid.Row="0" Fill="{DynamicResource SfDividerBrush}" />
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Rectangle Grid.Row="0" Grid.ColumnSpan="2" Fill="{DynamicResource SfDividerBrush}" />
 
                 <ListBox x:Name="ResultsList"
                          Grid.Row="1"
+                         Grid.Column="0"
                          ItemsSource="{Binding Results}"
                          SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
                          ItemContainerStyle="{StaticResource LauncherItemContainerStyle}"
@@ -230,6 +236,7 @@
                          VirtualizingPanel.IsVirtualizing="True"
                          VirtualizingPanel.VirtualizationMode="Recycling"
                          MouseDoubleClick="OnResultDoubleClick"
+                         MouseRightButtonUp="OnResultsMouseRightButtonUp"
                          PreviewKeyDown="OnResultsPreviewKeyDown">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -304,6 +311,81 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+
+                <!-- Listary-style Secondary Actions Drawer -->
+                <Border Grid.Row="1"
+                        Grid.Column="1"
+                        Width="248"
+                        Visibility="{Binding IsActionMenuOpen, Converter={StaticResource BoolToVis}}"
+                        Background="{DynamicResource SfFooterBgBrush}"
+                        BorderBrush="{DynamicResource SfDividerBrush}"
+                        BorderThickness="1,0,0,0"
+                        Padding="10,10">
+                    <StackPanel>
+                        <TextBlock Text="快捷动作"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SfTextMutedBrush}"
+                                   Margin="6,0,6,6" />
+                        <ListBox x:Name="ActionsList"
+                                 ItemsSource="{Binding ActiveActions}"
+                                 SelectedItem="{Binding SelectedAction, Mode=TwoWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 MouseLeftButtonUp="OnActionListClick"
+                                 PreviewKeyDown="OnActionsPreviewKeyDown">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="Margin" Value="0,1" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="ActionRow"
+                                                        Height="34"
+                                                        CornerRadius="7"
+                                                        Background="Transparent"
+                                                        Padding="10,0">
+                                                    <ContentPresenter VerticalAlignment="Center" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ActionRow" Property="Background" Value="{DynamicResource SfHoverBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="ActionRow" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding ShortcutHint}"
+                                                   FontSize="10.5"
+                                                   Foreground="{DynamicResource SfTextMutedBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="12.5"
+                                                   Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
             </Grid>
 
             <!-- Row 3: Minimal Quiet Footer -->
@@ -318,7 +400,7 @@
                                Foreground="{DynamicResource SfTextMutedBrush}">
                         <Run Text="{Binding HotKeyHint, Mode=OneWay}" /><Run Text=" 呼出" />
                     </TextBlock>
-                    <TextBlock Text="↵ 打开   ·   Ctrl+↵ 资源管理器定位   ·   ↑↓ 选择   ·   Esc 隐藏"
+                    <TextBlock Text="↵ 打开   ·   → / Tab 动作   ·   Ctrl+↵ 定位   ·   Esc 隐藏"
                                FontSize="11"
                                Foreground="{DynamicResource SfTextMutedBrush}" />
                 </DockPanel>
