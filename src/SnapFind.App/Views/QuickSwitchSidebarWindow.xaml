@@ -36,10 +36,13 @@
                         <Border x:Name="RowBorder"
                                 CornerRadius="7"
                                 Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                Cursor="Hand"
                                 Padding="9,6">
                             <Grid>
                                 <Border x:Name="Pill"
-                                        Width="2.5"
+                                        Width="3"
                                         Height="16"
                                         CornerRadius="1.5"
                                         HorizontalAlignment="Left"
@@ -56,6 +59,7 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
+                                <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource SfAccentBorderBrush}" />
                                 <Setter TargetName="Pill" Property="Opacity" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -150,7 +154,8 @@
                      BorderThickness="0"
                      Padding="6,0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     MouseLeftButtonUp="OnFolderListClick">
+                     PreviewMouseLeftButtonDown="OnFolderListPreviewMouseDown"
+                     PreviewMouseLeftButtonUp="OnFolderListPreviewMouseUp">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="3,0,0,0">

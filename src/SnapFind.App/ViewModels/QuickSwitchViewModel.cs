@@ -276,9 +276,18 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     public async Task JumpSelectedAsync()
     {
         QuickSwitchFolderItem? target = SelectedItem ?? (Folders.Count > 0 ? Folders[0] : null);
-        if (target is null || _targetDialogHwnd == 0) return;
+        await JumpToItemAsync(target).ConfigureAwait(true);
+    }
 
-        await JumpToPathAsync(_targetDialogHwnd, target.Path, target.Name).ConfigureAwait(true);
+    public async Task JumpToItemAsync(QuickSwitchFolderItem? item)
+    {
+        if (item is null || _targetDialogHwnd == 0)
+        {
+            return;
+        }
+
+        SelectedItem = item;
+        await JumpToPathAsync(_targetDialogHwnd, item.Path, item.Name).ConfigureAwait(true);
     }
 
     public async Task JumpToMostRecentExplorerAsync(nint dialogHwnd)

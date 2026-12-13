@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
@@ -13,6 +15,7 @@ public partial class QuickSwitchSidebarWindow : Window
 {
     private readonly QuickSwitchViewModel _vm;
     private readonly ThemeManager _themeManager;
+    private QuickSwitchFolderItem? _pressedItem;
     private nint _hwnd;
     private bool _allowClose;
 
@@ -139,16 +142,62 @@ public partial class QuickSwitchSidebarWindow : Window
         }
     }
 
-    private void OnFolderListClick(object sender, MouseButtonEventArgs e)
+    private void OnFolderListPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (FolderList.SelectedItem is QuickSwitchFolderItem)
+        ListBoxItem? container = FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (container?.DataContext is not QuickSwitchFolderItem item)
         {
-            if (_hwnd != 0)
+            _pressedItem = null;
+            return;
+        }
+
+        // WS_EX_NOACTIVATE prevents WPF ListBoxItem's default focus-based selection from running;
+        // explicitly update selection immediately so visual highlight renders on press.
+        _pressedItem = item;
+        FolderList.SelectedItem = item;
+        container.IsSelected = true;
+        _vm.SelectedItem = item;
+        e.Handled = true;
+    }
+
+    private void OnFolderListPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        QuickSwitchFolderItem? pressed = _pressedItem;
+        _pressedItem = null;
+
+        ListBoxItem? container = FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (container?.DataContext is not QuickSwitchFolderItem item || !ReferenceEquals(item, pressed))
+        {
+            return;
+        }
+
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
+        }
+
+        FolderList.SelectedItem = item;
+        container.IsSelected = true;
+        _vm.SelectedItem = item;
+        _ = _vm.JumpToItemAsync(item);
+        e.Handled = true;
+    }
+
+    private static T? FindVisualAncestor<T>(DependencyObject? source) where T : DependencyObject
+    {
+        DependencyObject? cur = source;
+        while (cur is not null)
+        {
+            if (cur is T match)
             {
-                DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
+                return match;
             }
 
-            _ = _vm.JumpSelectedAsync();
+            cur = cur is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(cur)
+                : LogicalTreeHelper.GetParent(cur);
         }
+
+        return null;
     }
 }
