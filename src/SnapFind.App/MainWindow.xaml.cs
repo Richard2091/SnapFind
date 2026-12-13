@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
+using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
 
 namespace SnapFind.App;
@@ -14,22 +16,32 @@ public partial class MainWindow : Window, IDisposable
     private readonly LauncherViewModel _vm;
     private readonly ThemeManager _themeManager;
     private readonly GlobalHotKeyHost _hotKeyHost = new();
+    private readonly SystemTrayIconHost _trayHost = new();
     private HwndSource? _hwndSource;
     private nint _hwnd;
     private bool _allowClose;
 
-    public MainWindow(LauncherViewModel viewModel, ThemeManager themeManager)
+    public MainWindow(LauncherViewModel viewModel, ThemeManager themeManager, string preferredHotKey = "Alt+Space")
     {
         InitializeComponent();
         _vm = viewModel;
         _themeManager = themeManager;
+        PreferredHotKeyPreset = preferredHotKey;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.RequestHide += HideLauncher;
         _themeManager.ThemeChanged += OnThemeChanged;
         _hotKeyHost.HotKeyPressed += ToggleLauncher;
+        _trayHost.LeftClick += () => ShowLauncher();
+        _trayHost.RightClick += ShowTrayContextMenu;
     }
+
+    public string PreferredHotKeyPreset { get; private set; }
+    public event Action? RequestOpenSettings;
+    public event Action<ThemeColorMode>? RequestChangeColorMode;
+    public event Action? RequestReindexFromTray;
+    public event Action? RequestExitFromTray;
 
     public void ForceCloseForExit()
     {
@@ -46,12 +58,22 @@ public partial class MainWindow : Window, IDisposable
         _hwndSource?.AddHook(WndProc);
 
         DwmBackdropHelper.ApplyBackdrop(_hwnd, _themeManager.BackdropKind, _themeManager.IsDarkMode);
-        _hotKeyHost.Register(_hwnd);
+        _hotKeyHost.Register(_hwnd, PreferredHotKeyPreset);
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
+        _trayHost.Initialize(_hwnd, $"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
 
         CenterOnPrimaryUpperThird();
         _vm.RefreshInitialHotItems();
         SearchBox.Focus();
+    }
+
+    public void ApplyHotKeyPreset(string preset)
+    {
+        PreferredHotKeyPreset = preset;
+        if (_hwnd == 0) return;
+        _hotKeyHost.Register(_hwnd, preset);
+        _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
+        _trayHost.UpdateTooltip($"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
     }
 
     protected override void OnActivated(EventArgs e)
@@ -88,6 +110,7 @@ public partial class MainWindow : Window, IDisposable
     public void Dispose()
     {
         _themeManager.ThemeChanged -= OnThemeChanged;
+        _trayHost.Dispose();
         _hotKeyHost.Dispose();
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
@@ -110,6 +133,12 @@ public partial class MainWindow : Window, IDisposable
             _themeManager.HandleSystemThemeBroadcast();
         }
 
+        if (_trayHost.ProcessWindowMessage(msg, lParam))
+        {
+            handled = true;
+            return 0;
+        }
+
         if (_hotKeyHost.ProcessWindowMessage(msg, wParam))
         {
             handled = true;
@@ -118,7 +147,7 @@ public partial class MainWindow : Window, IDisposable
         return 0;
     }
 
-    private void ToggleLauncher()
+    public void ToggleLauncher()
     {
         if (IsVisible && IsActive)
         {
@@ -128,6 +157,53 @@ public partial class MainWindow : Window, IDisposable
         {
             ShowLauncher();
         }
+    }
+
+    private void ShowTrayContextMenu()
+    {
+        if (_hwnd != 0)
+        {
+            DwmBackdropHelper.ForceActivateWindow(_hwnd);
+        }
+
+        var menu = new ContextMenu();
+
+        var openItem = new MenuItem { Header = "打开 SnapFind" };
+        openItem.Click += (_, _) => ShowLauncher();
+        menu.Items.Add(openItem);
+
+        var settingsItem = new MenuItem { Header = "偏好设置..." };
+        settingsItem.Click += (_, _) => RequestOpenSettings?.Invoke();
+        menu.Items.Add(settingsItem);
+
+        var appearanceItem = new MenuItem { Header = "深浅外观" };
+        appearanceItem.Items.Add(CreateColorModeMenuItem("跟随系统", ThemeColorMode.System));
+        appearanceItem.Items.Add(CreateColorModeMenuItem("浅色模式", ThemeColorMode.Light));
+        appearanceItem.Items.Add(CreateColorModeMenuItem("深色模式", ThemeColorMode.Dark));
+        menu.Items.Add(appearanceItem);
+
+        var reindexItem = new MenuItem { Header = "重建文件索引" };
+        reindexItem.Click += (_, _) => RequestReindexFromTray?.Invoke();
+        menu.Items.Add(reindexItem);
+
+        menu.Items.Add(new Separator());
+
+        var exitItem = new MenuItem { Header = "退出 SnapFind" };
+        exitItem.Click += (_, _) => RequestExitFromTray?.Invoke();
+        menu.Items.Add(exitItem);
+
+        menu.IsOpen = true;
+    }
+
+    private MenuItem CreateColorModeMenuItem(string header, ThemeColorMode mode)
+    {
+        var item = new MenuItem
+        {
+            Header = header,
+            IsChecked = _themeManager.ColorMode == mode
+        };
+        item.Click += (_, _) => RequestChangeColorMode?.Invoke(mode);
+        return item;
     }
 
     public void ShowLauncher(string? prefillQuery = null)

@@ -5,6 +5,7 @@ public sealed class AppPaths
     public string DataDirectory { get; }
     public bool IsPortable { get; }
     public string FrecencyDbPath => Path.Combine(DataDirectory, "frecency.db");
+    public string SettingsFilePath => Path.Combine(DataDirectory, "settings.json");
     public string LogsDirectory => Path.Combine(DataDirectory, "logs");
     public string ThemesDirectory => Path.Combine(DataDirectory, "themes");
 

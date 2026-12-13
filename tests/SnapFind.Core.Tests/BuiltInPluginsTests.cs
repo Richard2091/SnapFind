@@ -31,11 +31,12 @@ public sealed class BuiltInPluginsTests
     }
 
     [Fact]
-    public async Task SystemCommandsPlugin_MatchesDiagReindexAndQuit()
+    public async Task SystemCommandsPlugin_MatchesDiagReindexSettingsAndQuit()
     {
         var sys = new SystemCommandsPlugin();
         IReadOnlyList<SearchResultItem> all = await sys.QueryAsync(new SearchQuery(">", ">"));
-        Assert.Equal(3, all.Count);
+        Assert.Equal(4, all.Count);
+        Assert.Contains(all, item => item.ItemKey == "sys:settings");
 
         IReadOnlyList<SearchResultItem> diag = await sys.QueryAsync(new SearchQuery(">diag", ">diag"));
         Assert.Single(diag);

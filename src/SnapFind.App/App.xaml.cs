@@ -9,7 +9,9 @@ using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
+using SnapFind.Core.Settings;
 using SnapFind.Core.Storage;
+using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Dialogs;
 using SnapFind.Platform.Win32.Explorer;
 using SnapFind.Platform.Win32.Hooks;
@@ -31,9 +33,13 @@ public partial class App : Application, IDisposable
     private LazyMetadataEnricher? _metadataEnricher;
     private WpfIconCache? _iconCache;
     private SnapFindIpcClient? _ipcClient;
+    private AppSettingsStore? _settingsStore;
+    private AppSettings _currentSettings = new();
     private ThemeManager? _themeManager;
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
+    private SettingsViewModel? _settingsViewModel;
+    private SettingsWindow? _settingsWindow;
 
     // M2 Win32 / Quick Switch / Explorer enhancement services & windows
     private StaWorkerQueue? _staWorker;
@@ -63,11 +69,15 @@ public partial class App : Application, IDisposable
 
         base.OnStartup(e);
 
-        _themeManager = new ThemeManager(Dispatcher);
-        _themeManager.Initialize();
-
         var paths = new AppPaths();
         paths.EnsureDirectories();
+
+        _settingsStore = new AppSettingsStore(paths.SettingsFilePath);
+        _currentSettings = _settingsStore.Load();
+
+        _themeManager = new ThemeManager(Dispatcher);
+        _themeManager.Initialize();
+        _themeManager.SetTheme(_currentSettings.ThemeId, _currentSettings.ColorMode);
 
         _frecency = new FrecencyStore(paths.FrecencyDbPath);
         await _frecency.InitializeAsync().ConfigureAwait(true);
@@ -109,8 +119,13 @@ public partial class App : Application, IDisposable
             _staWorker.GetRecentDegradationLogs);
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
+        _viewModel.RequestOpenSettings += OpenSettingsWindow;
 
-        _mainWindow = new MainWindow(_viewModel, _themeManager);
+        _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset);
+        _mainWindow.RequestOpenSettings += OpenSettingsWindow;
+        _mainWindow.RequestChangeColorMode += mode => UpdateSettings(_currentSettings with { ColorMode = mode });
+        _mainWindow.RequestReindexFromTray += () => TriggerReindex();
+        _mainWindow.RequestExitFromTray += () => _ = ShutdownGracefullyAsync();
         MainWindow = _mainWindow;
 
         // M2 Surfaces
@@ -121,13 +136,19 @@ public partial class App : Application, IDisposable
             _frecency,
             _ipcClient,
             orchestrator,
-            _iconCache);
+            _iconCache,
+            () => _currentSettings.FavoriteFolders);
         _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel, _themeManager);
 
         _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
-        _inputHooks = new LowLevelInputHookHost(blankHitTester);
+        _inputHooks = new LowLevelInputHookHost(blankHitTester)
+        {
+            EnableDoubleCtrlHotKey = _currentSettings.EnableDoubleCtrlHotKey,
+            EnableExplorerDirectTyping = _currentSettings.EnableExplorerDirectTyping,
+            EnableBlankSpaceDoubleClick = _currentSettings.EnableBlankSpaceDoubleClick
+        };
         _miniWindow = new ExplorerMiniSearchWindow(_miniViewModel, _inputHooks.KeyBuffer, _themeManager);
-        _quickMenu = new ExplorerQuickMenuWindow(explorerService, _frecency, _themeManager);
+        _quickMenu = new ExplorerQuickMenuWindow(explorerService, _frecency, _themeManager, () => _currentSettings.FavoriteFolders);
 
         _miniViewModel.RequestExpandToMainLauncher += query =>
         {
@@ -162,8 +183,16 @@ public partial class App : Application, IDisposable
         {
             _ = Dispatcher.InvokeAsync(() => _ = _qsViewModel.JumpToMostRecentExplorerAsync(dialogHwnd));
         };
+        _inputHooks.DoubleCtrlPressed += () =>
+        {
+            _ = Dispatcher.InvokeAsync(() => _mainWindow.ToggleLauncher());
+        };
 
-        _dialogTracker.Start();
+        if (_currentSettings.EnableQuickSwitch)
+        {
+            _dialogTracker.Start();
+        }
+
         _inputHooks.Start();
         _mainWindow.ShowLauncher();
 
@@ -175,6 +204,8 @@ public partial class App : Application, IDisposable
 
     private void OnActiveDialogChanged(FileDialogInfo? info)
     {
+        if (info is not null && !_currentSettings.EnableQuickSwitch) return;
+
         _inputHooks?.SetActiveFileDialogHwnd(info?.Hwnd ?? 0);
 
         _ = Dispatcher.InvokeAsync(() =>
@@ -209,6 +240,7 @@ public partial class App : Application, IDisposable
 
     private async Task ShutdownGracefullyAsync()
     {
+        _settingsWindow?.ForceCloseForExit();
         _qsSidebar?.ForceCloseForExit();
         _miniWindow?.ForceCloseForExit();
         _quickMenu?.ForceCloseForExit();
@@ -220,6 +252,70 @@ public partial class App : Application, IDisposable
 
         Dispose();
         Shutdown(0);
+    }
+
+    private void OpenSettingsWindow()
+    {
+        if (_themeManager is null || _ipcClient is null) return;
+
+        if (_settingsWindow is null)
+        {
+            _settingsViewModel = new SettingsViewModel(
+                () => _currentSettings,
+                UpdateSettings,
+                _themeManager,
+                _ipcClient,
+                TriggerReindex);
+            _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager);
+        }
+
+        _settingsWindow.ShowAndActivate();
+    }
+
+    private void UpdateSettings(AppSettings updated)
+    {
+        AppSettings previous = _currentSettings;
+        _currentSettings = updated;
+        _settingsStore?.Save(updated);
+
+        _themeManager?.SetTheme(updated.ThemeId, updated.ColorMode);
+
+        if (!string.Equals(previous.HotKeyPreset, updated.HotKeyPreset, StringComparison.OrdinalIgnoreCase))
+        {
+            _mainWindow?.ApplyHotKeyPreset(updated.HotKeyPreset);
+        }
+
+        if (_inputHooks is not null)
+        {
+            _inputHooks.EnableDoubleCtrlHotKey = updated.EnableDoubleCtrlHotKey;
+            _inputHooks.EnableExplorerDirectTyping = updated.EnableExplorerDirectTyping;
+            _inputHooks.EnableBlankSpaceDoubleClick = updated.EnableBlankSpaceDoubleClick;
+        }
+
+        if (previous.EnableQuickSwitch != updated.EnableQuickSwitch)
+        {
+            if (updated.EnableQuickSwitch)
+            {
+                _dialogTracker?.Start();
+            }
+            else if (_qsSidebar is { IsVisible: true })
+            {
+                _qsSidebar.Hide();
+            }
+        }
+
+        if (previous.LaunchAtStartup != updated.LaunchAtStartup)
+        {
+            StartupRegistrationHelper.SetEnabled(updated.LaunchAtStartup);
+        }
+    }
+
+    private void TriggerReindex()
+    {
+        if (_ipcClient is { ConnectionState: IpcConnectionState.Connected })
+        {
+            _ = _ipcClient.ReindexAsync();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

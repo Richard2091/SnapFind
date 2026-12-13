@@ -81,6 +81,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     private readonly SnapFindIpcClient _ipcClient;
     private readonly SearchOrchestrator _orchestrator;
     private readonly WpfIconCache _iconCache;
+    private readonly Func<IReadOnlyList<string>> _getFavorites;
 
     private CancellationTokenSource? _searchCts;
     private IReadOnlyList<OpenExplorerFolder> _cachedOpenFolders = [];
@@ -99,7 +100,8 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         FrecencyStore frecency,
         SnapFindIpcClient ipcClient,
         SearchOrchestrator orchestrator,
-        WpfIconCache iconCache)
+        WpfIconCache iconCache,
+        Func<IReadOnlyList<string>>? getFavorites = null)
     {
         _dispatcher = dispatcher;
         _explorerService = explorerService;
@@ -108,6 +110,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         _ipcClient = ipcClient;
         _orchestrator = orchestrator;
         _iconCache = iconCache;
+        _getFavorites = getFavorites ?? (static () => []);
     }
 
     public ObservableCollection<QuickSwitchFolderItem> Folders { get; } = [];
@@ -319,6 +322,20 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         }
 
         var seen = new HashSet<string>(open.Select(o => o.Path), StringComparer.OrdinalIgnoreCase);
+        foreach (string favPath in _getFavorites())
+        {
+            if (string.IsNullOrWhiteSpace(favPath) || !seen.Add(favPath)) continue;
+            string favName = Path.GetFileName(favPath.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(favName)) favName = favPath;
+            items.Add(new QuickSwitchFolderItem(
+                favName,
+                favPath,
+                "收藏夹",
+                "收藏",
+                isActiveTab: false,
+                isDir: true));
+        }
+
         foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 20))
         {
             if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;

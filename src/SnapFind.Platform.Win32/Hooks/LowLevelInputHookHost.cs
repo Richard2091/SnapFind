@@ -26,6 +26,7 @@ public sealed class LowLevelInputHookHost : IDisposable
     private readonly ExplorerBlankHitTester _hitTester;
     private readonly DirectTypeKeyBuffer _keyBuffer = new();
     private readonly DoubleClickTracker _doubleClick = new();
+    private readonly DoubleCtrlTracker _doubleCtrl = new();
 
     private readonly Channel<nint> _directTypeChannel = Channel.CreateBounded<nint>(new BoundedChannelOptions(32)
     {
@@ -36,6 +37,10 @@ public sealed class LowLevelInputHookHost : IDisposable
         FullMode = BoundedChannelFullMode.DropOldest
     });
     private readonly Channel<nint> _ctrlGChannel = Channel.CreateBounded<nint>(new BoundedChannelOptions(8)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
+    private readonly Channel<bool> _doubleCtrlChannel = Channel.CreateBounded<bool>(new BoundedChannelOptions(8)
     {
         FullMode = BoundedChannelFullMode.DropOldest
     });
@@ -68,10 +73,12 @@ public sealed class LowLevelInputHookHost : IDisposable
     public DirectTypeKeyBuffer KeyBuffer => _keyBuffer;
     public bool EnableExplorerDirectTyping { get; set; } = true;
     public bool EnableBlankSpaceDoubleClick { get; set; } = true;
+    public bool EnableDoubleCtrlHotKey { get; set; } = true;
 
     public event Action<nint>? DirectTypeTriggered;
     public event Action<BlankSpaceDoubleClickEvent>? BlankSpaceDoubleClicked;
     public event Action<nint>? QuickSwitchCtrlGPressed;
+    public event Action? DoubleCtrlPressed;
     public event Action<MiniPopupForwardedKey>? MiniPopupKeyForwarded;
     public event Action<char>? MiniPopupCharForwarded;
 
@@ -100,6 +107,7 @@ public sealed class LowLevelInputHookHost : IDisposable
         _ = Task.Run(() => ConsumeDirectTypeAsync(_cts.Token));
         _ = Task.Run(() => ConsumeBlankClicksAsync(_cts.Token));
         _ = Task.Run(() => ConsumeCtrlGAsync(_cts.Token));
+        _ = Task.Run(() => ConsumeDoubleCtrlAsync(_cts.Token));
         _ = Task.Run(() => ConsumeMiniKeysAsync(_cts.Token));
         _ = Task.Run(() => ConsumeMiniCharsAsync(_cts.Token));
     }
@@ -134,83 +142,97 @@ public sealed class LowLevelInputHookHost : IDisposable
 
     private unsafe nint KeyboardHookCallback(int nCode, nint wParam, nint lParam)
     {
-        if (nCode >= 0 && (wParam == Win32Native.WmKeyDown || wParam == Win32Native.WmSysKeyDown))
+        if (nCode >= 0)
         {
-            var kb = *(Win32Native.KbdLlHookStruct*)lParam;
-            if ((kb.Flags & Win32Native.LlkhfInjected) == 0)
+            bool isDown = wParam == Win32Native.WmKeyDown || wParam == Win32Native.WmSysKeyDown;
+            bool isUp = wParam == Win32Native.WmKeyUp || wParam == Win32Native.WmSysKeyUp;
+
+            if (isDown || isUp)
             {
-                bool ctrl = (Win32Native.GetAsyncKeyState(Win32Native.VkControl) & 0x8000) != 0;
-                bool alt = (Win32Native.GetAsyncKeyState(Win32Native.VkMenu) & 0x8000) != 0;
-                bool win = (Win32Native.GetAsyncKeyState(Win32Native.VkLWin) & 0x8000) != 0 ||
-                           (Win32Native.GetAsyncKeyState(Win32Native.VkRWin) & 0x8000) != 0;
-
-                // Quick Switch Ctrl+G shortcut when a #32770 file dialog is active
-                if (ctrl && !alt && !win && kb.VkCode == 'G')
+                var kb = *(Win32Native.KbdLlHookStruct*)lParam;
+                if ((kb.Flags & Win32Native.LlkhfInjected) == 0)
                 {
-                    nint dlg = (nint)Interlocked.Read(ref _activeDialogHwnd);
-                    if (dlg != 0 && Win32Native.GetForegroundWindow() == dlg)
+                    if (EnableDoubleCtrlHotKey && _doubleCtrl.OnKeyEvent(kb.VkCode, isDown, kb.Time))
                     {
-                        _ctrlGChannel.Writer.TryWrite(dlg);
-                        return 1;
-                    }
-                }
-
-                // Explorer Direct-Typing (< 1 ms fast-path)
-                if (EnableExplorerDirectTyping && !ctrl && !alt && !win)
-                {
-                    if (_keyBuffer.IsTransitioning)
-                    {
-                        if (kb.VkCode == Win32Native.VkBack && _keyBuffer.TryBackspaceDuringTransition())
-                        {
-                            return 1;
-                        }
-
-                        if (kb.VkCode == Win32Native.VkEscape)
-                        {
-                            _keyBuffer.CancelTransition();
-                            _miniKeyChannel.Writer.TryWrite(MiniPopupForwardedKey.Escape);
-                            return 1;
-                        }
-
-                        if (TryMapAlphanumeric(kb.VkCode, out char queuedChar) &&
-                            _keyBuffer.TryEnqueueDuringTransition(queuedChar))
-                        {
-                            return 1;
-                        }
+                        _doubleCtrlChannel.Writer.TryWrite(true);
                     }
 
-                    // Fallback guard: if mini search popup is visible while Windows still holds focus on Explorer,
-                    // swallow Backspace/Delete/Navigation/Chars and forward to mini search so Explorer never navigates back.
-                    if (Volatile.Read(ref _miniSearchVisible) != 0)
+                    if (isDown)
                     {
-                        nint miniHwnd = (nint)Interlocked.Read(ref _miniSearchHwnd);
-                        nint fg = Win32Native.GetForegroundWindow();
-                        if (fg != 0 && fg != miniHwnd)
+                        bool ctrl = (Win32Native.GetAsyncKeyState(Win32Native.VkControl) & 0x8000) != 0;
+                        bool alt = (Win32Native.GetAsyncKeyState(Win32Native.VkMenu) & 0x8000) != 0;
+                        bool win = (Win32Native.GetAsyncKeyState(Win32Native.VkLWin) & 0x8000) != 0 ||
+                                   (Win32Native.GetAsyncKeyState(Win32Native.VkRWin) & 0x8000) != 0;
+
+                        // Quick Switch Ctrl+G shortcut when a #32770 file dialog is active
+                        if (ctrl && !alt && !win && kb.VkCode == 'G')
                         {
-                            string fgClass = Win32Native.GetWindowClassName(fg);
-                            if (ExplorerFocusGuard.IsEligibleForegroundClass(fgClass))
+                            nint dlg = (nint)Interlocked.Read(ref _activeDialogHwnd);
+                            if (dlg != 0 && Win32Native.GetForegroundWindow() == dlg)
                             {
-                                if (TryMapMiniPopupKey(kb.VkCode, out MiniPopupForwardedKey forwarded))
+                                _ctrlGChannel.Writer.TryWrite(dlg);
+                                return 1;
+                            }
+                        }
+
+                        // Explorer Direct-Typing (< 1 ms fast-path)
+                        if (EnableExplorerDirectTyping && !ctrl && !alt && !win)
+                        {
+                            if (_keyBuffer.IsTransitioning)
+                            {
+                                if (kb.VkCode == Win32Native.VkBack && _keyBuffer.TryBackspaceDuringTransition())
                                 {
-                                    _miniKeyChannel.Writer.TryWrite(forwarded);
                                     return 1;
                                 }
 
-                                if (TryMapAlphanumeric(kb.VkCode, out char extraChar))
+                                if (kb.VkCode == Win32Native.VkEscape)
                                 {
-                                    _miniCharChannel.Writer.TryWrite(extraChar);
+                                    _keyBuffer.CancelTransition();
+                                    _miniKeyChannel.Writer.TryWrite(MiniPopupForwardedKey.Escape);
+                                    return 1;
+                                }
+
+                                if (TryMapAlphanumeric(kb.VkCode, out char queuedChar) &&
+                                    _keyBuffer.TryEnqueueDuringTransition(queuedChar))
+                                {
                                     return 1;
                                 }
                             }
-                        }
-                    }
 
-                    if (TryMapAlphanumeric(kb.VkCode, out char ch) &&
-                        ExplorerFocusGuard.CheckForegroundFocus(out nint fgHwnd))
-                    {
-                        _keyBuffer.StartTransition(ch);
-                        _directTypeChannel.Writer.TryWrite(fgHwnd);
-                        return 1;
+                            // Fallback guard: if mini search popup is visible while Windows still holds focus on Explorer,
+                            // swallow Backspace/Delete/Navigation/Chars and forward to mini search so Explorer never navigates back.
+                            if (Volatile.Read(ref _miniSearchVisible) != 0)
+                            {
+                                nint miniHwnd = (nint)Interlocked.Read(ref _miniSearchHwnd);
+                                nint fg = Win32Native.GetForegroundWindow();
+                                if (fg != 0 && fg != miniHwnd)
+                                {
+                                    string fgClass = Win32Native.GetWindowClassName(fg);
+                                    if (ExplorerFocusGuard.IsEligibleForegroundClass(fgClass))
+                                    {
+                                        if (TryMapMiniPopupKey(kb.VkCode, out MiniPopupForwardedKey forwarded))
+                                        {
+                                            _miniKeyChannel.Writer.TryWrite(forwarded);
+                                            return 1;
+                                        }
+
+                                        if (TryMapAlphanumeric(kb.VkCode, out char extraChar))
+                                        {
+                                            _miniCharChannel.Writer.TryWrite(extraChar);
+                                            return 1;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (TryMapAlphanumeric(kb.VkCode, out char ch) &&
+                                ExplorerFocusGuard.CheckForegroundFocus(out nint fgHwnd))
+                            {
+                                _keyBuffer.StartTransition(ch);
+                                _directTypeChannel.Writer.TryWrite(fgHwnd);
+                                return 1;
+                            }
+                        }
                     }
                 }
             }
@@ -338,6 +360,14 @@ public sealed class LowLevelInputHookHost : IDisposable
         }
     }
 
+    private async Task ConsumeDoubleCtrlAsync(CancellationToken ct)
+    {
+        await foreach (bool _ in _doubleCtrlChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            DoubleCtrlPressed?.Invoke();
+        }
+    }
+
     private async Task ConsumeMiniKeysAsync(CancellationToken ct)
     {
         await foreach (MiniPopupForwardedKey key in _miniKeyChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -362,6 +392,7 @@ public sealed class LowLevelInputHookHost : IDisposable
         _directTypeChannel.Writer.TryComplete();
         _blankClickChannel.Writer.TryComplete();
         _ctrlGChannel.Writer.TryComplete();
+        _doubleCtrlChannel.Writer.TryComplete();
         _miniKeyChannel.Writer.TryComplete();
         _miniCharChannel.Writer.TryComplete();
 

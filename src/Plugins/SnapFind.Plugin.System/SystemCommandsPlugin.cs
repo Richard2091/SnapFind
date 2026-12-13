@@ -8,6 +8,7 @@ public sealed class SystemCommandsPlugin : ISnapFindPlugin
 
     private static readonly CommandEntry[] Commands =
     [
+        new(">settings", ">settings · 打开 SnapFind 偏好设置", "切换双色主题、热键、Listary 收藏目录与服务管理", "sys:settings"),
         new(">diag", ">diag · 生成并复制系统自诊断报告", "查看 NTFS 卷状态、IPC 延迟、服务模式与运行摘要", "sys:diag"),
         new(">reindex", ">reindex · 重建本地 NTFS 文件索引", "触发后台服务重新扫描全部分区并刷新快照", "sys:reindex"),
         new(">quit", ">quit · 退出 SnapFind", "安全关闭后台索引连接并释放热键", "sys:quit")

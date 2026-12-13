@@ -14,8 +14,12 @@ internal static unsafe partial class Win32Native
     public const int WmKeyUp = 0x0101;
     public const int WmLButtonDown = 0x0201;
     public const int WmLButtonUp = 0x0202;
+    public const int WmLButtonDblClk = 0x0203;
+    public const int WmRButtonUp = 0x0205;
     public const int WmSysKeyDown = 0x0104;
+    public const int WmSysKeyUp = 0x0105;
     public const int WmSettingChange = 0x001A;
+    public const int WmApp = 0x8000;
     public const int WmQuit = 0x0012;
 
     public const uint MkLButton = 0x0001;
@@ -32,6 +36,8 @@ internal static unsafe partial class Win32Native
     public const uint VkDown = 0x28;
     public const uint VkDelete = 0x2E;
     public const int VkControl = 0x11;
+    public const int VkLControl = 0xA2;
+    public const int VkRControl = 0xA3;
     public const int VkMenu = 0x12; // Alt
     public const int VkLWin = 0x5B;
     public const int VkRWin = 0x5C;
@@ -52,6 +58,7 @@ internal static unsafe partial class Win32Native
 
     public const uint ShgfiIcon = 0x000000100;
     public const uint ShgfiLargeIcon = 0x000000000;
+    public const uint ShgfiSmallIcon = 0x000000001;
     public const uint ShgfiUseFileAttributes = 0x000000010;
     public const uint FileAttributeNormal = 0x00000080;
     public const uint FileAttributeDirectory = 0x00000010;
@@ -233,6 +240,9 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DestroyIcon(nint hIcon);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint LoadIconW(nint hInstance, nint lpIconName);
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint SHGetFileInfoW(

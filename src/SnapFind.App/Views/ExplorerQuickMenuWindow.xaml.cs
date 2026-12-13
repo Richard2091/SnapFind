@@ -18,6 +18,7 @@ public partial class ExplorerQuickMenuWindow : Window
     private readonly ExplorerWindowService _explorerService;
     private readonly FrecencyStore _frecency;
     private readonly ThemeManager _themeManager;
+    private readonly Func<IReadOnlyList<string>> _getFavorites;
     private nint _hwnd;
     private nint _targetExplorerHwnd;
     private bool _isDesktop;
@@ -26,12 +27,14 @@ public partial class ExplorerQuickMenuWindow : Window
     public ExplorerQuickMenuWindow(
         ExplorerWindowService explorerService,
         FrecencyStore frecency,
-        ThemeManager themeManager)
+        ThemeManager themeManager,
+        Func<IReadOnlyList<string>>? getFavorites = null)
     {
         InitializeComponent();
         _explorerService = explorerService;
         _frecency = frecency;
         _themeManager = themeManager;
+        _getFavorites = getFavorites ?? (static () => []);
         _themeManager.ThemeChanged += OnThemeChanged;
     }
 
@@ -93,6 +96,14 @@ public partial class ExplorerQuickMenuWindow : Window
             {
                 items.Add(new QuickSwitchFolderItem(f.Name, f.Path, "已打开", f.IsActiveTab ? "当前 Tab" : "打开", f.IsActiveTab));
             }
+        }
+
+        foreach (string favPath in _getFavorites())
+        {
+            if (string.IsNullOrWhiteSpace(favPath) || !seen.Add(favPath)) continue;
+            string favName = Path.GetFileName(favPath.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(favName)) favName = favPath;
+            items.Add(new QuickSwitchFolderItem(favName, favPath, "收藏", "收藏", false));
         }
 
         foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 12))

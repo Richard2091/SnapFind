@@ -164,6 +164,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public event Action? RequestHide;
     public event Action? RequestShutdown;
+    public event Action? RequestOpenSettings;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void RefreshInitialHotItems()
@@ -199,6 +200,13 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         if (item.ItemKey == "sys:quit")
         {
             RequestShutdown?.Invoke();
+            return;
+        }
+
+        if (item.ItemKey == "sys:settings")
+        {
+            RequestHide?.Invoke();
+            RequestOpenSettings?.Invoke();
             return;
         }
 
