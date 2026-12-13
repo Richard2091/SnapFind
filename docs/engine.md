@@ -1,6 +1,6 @@
 # SnapFind NTFS 索引引擎与中文拼音检索规格书
 
-> 所属项目：`SnapFind.Engine`（纯 .NET 9，零 UI 依赖，完全兼容 NativeAOT）
+> 所属项目：`SnapFind.Engine`（纯 .NET 10，零 UI 依赖，完全兼容 NativeAOT）
 > 核心目标：200 万文件内存占用 < 200 MB（红线 250 MB），二进制快照冷启 < 200 ms，NVMe 无快照初扫 < 3 秒，增量实时同步，中文/拼音/路径检索 Top 150 < 10 ms
 
 ## 1. 核心内存数据结构（零托管引用 FRN 父子树）

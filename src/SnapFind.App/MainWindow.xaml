@@ -1,0 +1,16 @@
+<Window x:Class="SnapFind.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SnapFind"
+        Width="680"
+        Height="420"
+        WindowStartupLocation="CenterScreen"
+        Background="#181A20"
+        Foreground="#F8FAFC">
+    <Grid Margin="24">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock Text="SnapFind" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
+            <TextBlock Text="M0 Shell Ready (.NET 10)" FontSize="13" Foreground="#94A3B8" Margin="0,6,0,0" HorizontalAlignment="Center" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,12 +1,12 @@
 # SnapFind 整体架构与双进程通信规格书
 
-> 目标框架：.NET 9 (x64 / ARM64) | UI：WPF + WPF-UI | 架构：双进程隔离（提权索引服务 + 普通权限 UI 进程）
+> 目标框架：.NET 10 (x64 / ARM64) | UI：WPF + WPF-UI | 架构：双进程隔离（提权索引服务 + 普通权限 UI 进程）
 
 ## 1. Solution 工程目录与依赖边界
 
 ```text
 SnapFind.sln
-├── Directory.Build.props           # 统一 .NET 9、Nullable/ImplicitUsings、AOT/Trim 静态分析基线
+├── Directory.Build.props           # 统一 .NET 10、Nullable/ImplicitUsings、AOT/Trim 静态分析基线
 ├── src/
 │   ├── SnapFind.Protocol/          # 纯净共享契约库（零 UI 依赖，AOT 兼容）：IPC 帧、消息 DTO、STJ 源生成上下文
 │   ├── SnapFind.Engine/            # NTFS MFT/USN 索引引擎、FRN 内存树、快照序列化、拼音与模糊检索（无 UI 依赖，AOT 兼容）
@@ -119,7 +119,7 @@ public sealed record IpcError(string Code, string Message);
 
 ## 5. 里程碑拆分（交付给 Antigravity 按序执行）
 
-- **M0（骨架与通信闭环）**：配置 `Directory.Build.props`（.NET 9 + AOT 分析基线）、搭建 Solution 结构、实现 `SnapFind.Protocol` 帧读写与 `--standalone` 最小权限 Named Pipe 连通，跑通 `status` 与 Mock `search` 端到端集成测试。
+- **M0（骨架与通信闭环）**：配置 `Directory.Build.props`（.NET 10 + AOT 分析基线）、搭建 Solution 结构、实现 `SnapFind.Protocol` 帧读写与 `--standalone` 最小权限 Named Pipe 连通，跑通 `status` 与 Mock `search` 端到端集成测试。
 - **M1（索引引擎、快照与渐进 Launcher）**：接入 `SnapFind.Engine`（零引用 `FileNode` + `Utf8NameArena` + 二进制快照 USN 追平 + 拼音检索），WPF 极简 Launcher 呼出与毫秒级搜文件，打通渐进式分批上屏与 Frecency 排序。
 - **M2（Quick Switch 与 Explorer 增强）**：实现 `SnapFind.Platform.Win32` 多屏 DPI 侧边栏贴靠、Win11 多标签 `Ctrl+G` 路径同步、UIPI 降级提示、Explorer 默认英文直输+内置拼音秒出与 UIA 空白处双击菜单。
 - **M3（四套主题与配置系统）**：落地四套内置主题（Win10 / Win11 / Win 毛玻璃 / 液态玻璃）及 Win10 拖动防掉帧优化、`theme.json` 崩溃隔离热加载、保留注释的 `settings.jsonc` 修补写入与 WPF-UI 设置页。
