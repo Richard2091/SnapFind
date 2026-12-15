@@ -8,6 +8,9 @@ namespace SnapFind.Core.Settings;
 /// </summary>
 public sealed record AppSettings
 {
+    /// <summary>Upper bound for <see cref="LauncherRecentCount"/> (the launcher never lists more rows than this).</summary>
+    public const int MaxLauncherRecentCount = 50;
+
     public string ThemeId { get; init; } = BuiltInThemes.DefaultThemeId;
     public ThemeColorMode ColorMode { get; init; } = ThemeColorMode.System;
     public string HotKeyPreset { get; init; } = "Alt+Space";
@@ -17,6 +20,12 @@ public sealed record AppSettings
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
+
+    /// <summary>
+    /// How many recently used items the launcher lists while the query is empty (0 = list nothing,
+    /// clamped to <see cref="MaxLauncherRecentCount"/>).
+    /// </summary>
+    public int LauncherRecentCount { get; init; }
 
     /// <summary>Third-party plugin IDs that must not be loaded.</summary>
     public IReadOnlyList<string> DisabledPlugins { get; init; } = [];

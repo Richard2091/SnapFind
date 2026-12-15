@@ -114,8 +114,18 @@
                         </RadioButton>
 
                         <RadioButton Style="{StaticResource SfSidebarNavRadioStyle}"
-                                     IsChecked="{Binding IsAppearancePage, Mode=OneWay}"
+                                     IsChecked="{Binding IsSearchPage, Mode=OneWay}"
                                      Tag="1"
+                                     Click="OnNavItemClick">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="Search24" FontSize="16" Margin="6,0,11,0" />
+                                <TextBlock Text="快捷搜索" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton Style="{StaticResource SfSidebarNavRadioStyle}"
+                                     IsChecked="{Binding IsAppearancePage, Mode=OneWay}"
+                                     Tag="2"
                                      Click="OnNavItemClick">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Color24" FontSize="16" Margin="6,0,11,0" />
@@ -125,7 +135,7 @@
 
                         <RadioButton Style="{StaticResource SfSidebarNavRadioStyle}"
                                      IsChecked="{Binding IsFavoritesPage, Mode=OneWay}"
-                                     Tag="2"
+                                     Tag="3"
                                      Click="OnNavItemClick">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Star24" FontSize="16" Margin="6,0,11,0" />
@@ -135,7 +145,7 @@
 
                         <RadioButton Style="{StaticResource SfSidebarNavRadioStyle}"
                                      IsChecked="{Binding IsIntegrationPage, Mode=OneWay}"
-                                     Tag="3"
+                                     Tag="4"
                                      Click="OnNavItemClick">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Apps24" FontSize="16" Margin="6,0,11,0" />
@@ -145,7 +155,7 @@
 
                         <RadioButton Style="{StaticResource SfSidebarNavRadioStyle}"
                                      IsChecked="{Binding IsServicePage, Mode=OneWay}"
-                                     Tag="4"
+                                     Tag="5"
                                      Click="OnNavItemClick">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Database24" FontSize="16" Margin="6,0,11,0" />
@@ -242,7 +252,49 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- PAGE 1: APPEARANCE & THEMES -->
+                            <!-- PAGE 1: QUICK SEARCH (LAUNCHER) -->
+                            <StackPanel Visibility="{Binding IsSearchPage, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="快捷搜索" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                <TextBlock Text="配置主搜索框在尚未输入关键词时展示的内容"
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                           Margin="0,4,0,20" />
+
+                                <Border Style="{StaticResource SfSettingsCardStyle}">
+                                    <DockPanel LastChildFill="True">
+                                        <ui:NumberBox DockPanel.Dock="Right"
+                                                      Value="{Binding LauncherRecentCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      Minimum="0"
+                                                      Maximum="{Binding MaxLauncherRecentCount, Mode=OneTime}"
+                                                      SmallChange="1"
+                                                      LargeChange="5"
+                                                      MaxDecimalPlaces="0"
+                                                      SpinButtonPlacementMode="Inline"
+                                                      ClearButtonEnabled="False"
+                                                      Width="132"
+                                                      VerticalAlignment="Center" />
+                                        <!-- Grid (not a horizontal StackPanel) so the description gets a finite width and wraps -->
+                                        <Grid VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource SfIconTileBgBrush}" Margin="0,0,14,0">
+                                                <ui:SymbolIcon Symbol="History24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="最近使用" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                                <TextBlock FontSize="11.5"
+                                                           Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,2,0,0"><Run Text="呼出主搜索框且未输入时，列出最近打开的文件、文件夹与应用；设为 0 则不显示，最多 " /><Run Text="{Binding MaxLauncherRecentCount, Mode=OneTime}" /><Run Text=" 条" /></TextBlock>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- PAGE 2: APPEARANCE & THEMES -->
                             <StackPanel Visibility="{Binding IsAppearancePage, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="外观与主题" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="每套主题均内置深浅两套独立高对比配色，默认自动跟随 Windows 系统颜色模式"
@@ -396,7 +448,7 @@
                                 </ItemsControl>
                             </StackPanel>
 
-                            <!-- PAGE 2: FAVORITE FOLDERS -->
+                            <!-- PAGE 3: FAVORITE FOLDERS -->
                             <StackPanel Visibility="{Binding IsFavoritesPage, Converter={StaticResource BoolToVis}}">
                                 <DockPanel Margin="0,0,0,18">
                                     <ui:Button DockPanel.Dock="Right"
@@ -485,7 +537,7 @@
                                 </ItemsControl>
                             </StackPanel>
 
-                            <!-- PAGE 3: SYSTEM INTEGRATION -->
+                            <!-- PAGE 4: SYSTEM INTEGRATION -->
                             <StackPanel Visibility="{Binding IsIntegrationPage, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="系统集成" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="在系统打开/保存文件对话框与资源管理器中无缝联动（Listary 交互工作流）"
@@ -581,7 +633,7 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- PAGE 4: INDEX & SERVICE -->
+                            <!-- PAGE 5: INDEX & SERVICE -->
                             <StackPanel Visibility="{Binding IsServicePage, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="索引与服务" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="管理底层 NTFS USN 增量索引服务，授权一次计划任务后日常使用将零 UAC 弹窗"

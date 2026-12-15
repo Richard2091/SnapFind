@@ -145,6 +145,60 @@ public sealed class SearchOrchestratorTests
     }
 
     [Fact]
+    public async Task EmptyQuery_RecentListIsHiddenByDefault_AndCappedByLimit()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"SnapFind_Recent_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            await using var frecency = new FrecencyStore(Path.Combine(tempDir, "frecency.db"));
+            await frecency.InitializeAsync();
+            await frecency.RecordLaunchAsync(@"C:\Hot\notes.txt", "notes.txt", @"C:\Hot", isDir: false);
+            await frecency.RecordLaunchAsync(@"C:\Hot\plan.docx", "plan.docx", @"C:\Hot", isDir: false);
+            await frecency.RecordLaunchAsync(@"C:\Hot\Projects", "Projects", @"C:\Hot", isDir: true, kind: "folder");
+
+            var orchestrator = new SearchOrchestrator(frecency, ipcClient: null, [new CalcPlugin(), new SystemCommandsPlugin()]);
+
+            async Task<IReadOnlyList<UnifiedSearchItem>> FinalItemsAsync(string query)
+            {
+                List<SearchBatchResult> batches = [];
+                await orchestrator.SearchProgressiveAsync(query, batches.Add, CancellationToken.None);
+                return batches[^1].Items;
+            }
+
+            // Default 0: an empty launcher lists nothing, but typed queries still hit the hot table.
+            Assert.Equal(0, orchestrator.EmptyQueryRecentLimit);
+            Assert.Empty(await FinalItemsAsync(string.Empty));
+            Assert.Empty(await FinalItemsAsync("   "));
+            Assert.Empty(await FinalItemsAsync("f:"));
+            Assert.Contains(await FinalItemsAsync("notes"), i => i.ItemKey == @"C:\Hot\notes.txt");
+
+            orchestrator.EmptyQueryRecentLimit = 2;
+            Assert.Equal(2, (await FinalItemsAsync(string.Empty)).Count);
+
+            // The quota is applied after the f:/file: filter, so filtered lists still fill up.
+            IReadOnlyList<UnifiedSearchItem> folders = await FinalItemsAsync("f:");
+            Assert.Equal(@"C:\Hot\Projects", Assert.Single(folders).ItemKey);
+            Assert.Equal(2, (await FinalItemsAsync("file:")).Count);
+
+            orchestrator.EmptyQueryRecentLimit = 999;
+            Assert.Equal(SearchOrchestrator.MaxDisplayResults, orchestrator.EmptyQueryRecentLimit);
+            Assert.Equal(3, (await FinalItemsAsync(string.Empty)).Count);
+
+            orchestrator.EmptyQueryRecentLimit = -5;
+            Assert.Equal(0, orchestrator.EmptyQueryRecentLimit);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task SearchFileSystemProgressiveAsync_ExcludesPlugins_AndHonorsFolderFilter()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"SnapFind_FsSearch_{Guid.NewGuid():N}");

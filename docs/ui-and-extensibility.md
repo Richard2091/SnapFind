@@ -110,7 +110,7 @@ public interface ISnapFindPlugin : IAsyncDisposable
 - **无损局部修补写回（Comment-Preserving Patch）**：从 WPF-UI 设置页保存改动时，**严禁直接全量反序列化后再序列化覆盖文件**（否则会抹掉用户手写的所有 `//` 注释与排版）。必须利用 `Utf8JsonReader` 扫描原文字节偏移，仅对发生变更的字段值做精准区间替换（新增字段插入对应对象末尾）。
 - **自动 Schema 提示**：启动时自动在同目录生成/更新 `settings.schema.json`，VS Code 打开 `settings.jsonc` 即享字段补全、枚举提示与类型校验。
 - **防循环热重载**：外部编辑器保存 `settings.jsonc` 后 200ms 防抖热重载并刷新设置页绑定；WPF-UI 设置页修改保存时标记内部写入抑制窗口（300ms），避免触发自我循环重载，并尽量采用节点级更新。
-- **核心配置域**：`general`（快捷键、开机自启）、`appearance`（主题 ID、深浅色策略、窗口宽度/圆角微调）、`search`（排除路径、拼音设置）、`quickSwitch`（自动跟随开关、空白处双击开关）、`plugins`（启用/禁用、触发关键词覆盖）。
+- **核心配置域**：`general`（快捷键、开机自启）、`appearance`（主题 ID、深浅色策略、窗口宽度/圆角微调）、`search`（收藏目录、快捷搜索空查询时的最近使用条数 `recentCount`（默认 0 = 不显示，最大 50）、排除路径、拼音设置）、`quickSwitch`（自动跟随开关、空白处双击开关）、`plugins`（启用/禁用、触发关键词覆盖）。
 
 ## 5. 验收标准
 

@@ -87,6 +87,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 _selectedNavIndex = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsGeneralPage));
+                OnPropertyChanged(nameof(IsSearchPage));
                 OnPropertyChanged(nameof(IsAppearancePage));
                 OnPropertyChanged(nameof(IsFavoritesPage));
                 OnPropertyChanged(nameof(IsIntegrationPage));
@@ -96,10 +97,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     public bool IsGeneralPage => _selectedNavIndex == 0;
-    public bool IsAppearancePage => _selectedNavIndex == 1;
-    public bool IsFavoritesPage => _selectedNavIndex == 2;
-    public bool IsIntegrationPage => _selectedNavIndex == 3;
-    public bool IsServicePage => _selectedNavIndex == 4;
+    public bool IsSearchPage => _selectedNavIndex == 1;
+    public bool IsAppearancePage => _selectedNavIndex == 2;
+    public bool IsFavoritesPage => _selectedNavIndex == 3;
+    public bool IsIntegrationPage => _selectedNavIndex == 4;
+    public bool IsServicePage => _selectedNavIndex == 5;
+
+    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
+    public int MaxLauncherRecentCount => AppSettings.MaxLauncherRecentCount;
 
     public bool HasFavoriteFolders => FavoriteFolderItems.Count > 0;
     public bool IsFavoritesEmpty => FavoriteFolderItems.Count == 0;
@@ -180,6 +185,30 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 _updateSettings(_getSettings() with { LaunchAtStartup = value });
                 OnPropertyChanged();
             }
+        }
+    }
+
+    /// <summary>
+    /// Recent items listed by the empty launcher. Nullable double to bind straight to WPF-UI's NumberBox;
+    /// a cleared box counts as 0 and out-of-range or fractional input snaps back to a valid whole number.
+    /// </summary>
+    public double? LauncherRecentCount
+    {
+        get => _getSettings().LauncherRecentCount;
+        set
+        {
+            int count = value is { } v && double.IsFinite(v)
+                ? (int)Math.Clamp(Math.Round(v), 0, AppSettings.MaxLauncherRecentCount)
+                : 0;
+
+            if (count != _getSettings().LauncherRecentCount)
+            {
+                _updateSettings(_getSettings() with { LauncherRecentCount = count });
+                FeedbackMessage = count == 0 ? "快捷搜索已关闭最近使用列表" : $"快捷搜索将显示最近使用的 {count} 项";
+            }
+
+            // Always re-raise so the box shows the normalized value (e.g. blank → 0, 99 → 50).
+            OnPropertyChanged();
         }
     }
 
@@ -280,6 +309,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(EnableExplorerDirectTyping));
         OnPropertyChanged(nameof(EnableBlankSpaceDoubleClick));
         OnPropertyChanged(nameof(LaunchAtStartup));
+        OnPropertyChanged(nameof(LauncherRecentCount));
         OnPropertyChanged(nameof(IsServiceConnected));
         OnPropertyChanged(nameof(IsElevatedTaskInstalled));
         OnPropertyChanged(nameof(ServiceStatusSummary));

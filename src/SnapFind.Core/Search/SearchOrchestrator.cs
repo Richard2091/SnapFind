@@ -44,6 +44,7 @@ public sealed class SearchOrchestrator
     private readonly ConcurrentDictionary<string, int> _pluginFailureCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _pluginBrokenUntil = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pluginLastErrors = new(StringComparer.OrdinalIgnoreCase);
+    private volatile int _emptyQueryRecentLimit;
 
     public SearchOrchestrator(
         FrecencyStore frecency,
@@ -61,6 +62,16 @@ public sealed class SearchOrchestrator
     public event Action<string, string>? PluginCircuitOpened;
 
     public IReadOnlyList<ISnapFindPlugin> ExtensionPlugins => _extensionPlugins;
+
+    /// <summary>
+    /// Number of recently used Frecency items <see cref="SearchProgressiveAsync"/> lists when there is no search
+    /// term (empty box, or a bare <c>f:</c> / <c>file:</c> prefix). 0 (the default) lists none.
+    /// </summary>
+    public int EmptyQueryRecentLimit
+    {
+        get => _emptyQueryRecentLimit;
+        set => _emptyQueryRecentLimit = Math.Clamp(value, 0, MaxDisplayResults);
+    }
 
     /// <summary>Swaps in third-party plugins once background loading finishes.</summary>
     public void SetExtensionPlugins(IReadOnlyList<ISnapFindPlugin> plugins) => _extensionPlugins = plugins ?? [];
@@ -154,15 +165,21 @@ public sealed class SearchOrchestrator
         // ---------------------------------------------------------------------
         // Batch 1 (0-5 ms): Local Frecency hot table + in-memory built-in plugins
         // ---------------------------------------------------------------------
-        IReadOnlyList<HotMatch> hotHits = isCommandPrefix
+        // No search term: the hot table doubles as the "recent" list, capped by the user's setting
+        // (0 hides it). Ask for every entry so the f:/file: filter below can still fill the quota.
+        bool isRecentList = !isCommandPrefix && string.IsNullOrEmpty(effectiveQuery);
+        int recentLimit = _emptyQueryRecentLimit;
+        IReadOnlyList<HotMatch> hotHits = isCommandPrefix || (isRecentList && recentLimit == 0)
             ? []
-            : _frecency.QueryHot(effectiveQuery, maxResults: 25);
+            : _frecency.QueryHot(effectiveQuery, maxResults: isRecentList ? int.MaxValue : 25);
 
+        int recentAdded = 0;
         foreach (HotMatch hot in hotHits)
         {
             if (hasFilterPrefix && !FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
             if (filter == SearchFilter.Folder && !hot.Entry.IsDir) continue;
             if (filter == SearchFilter.File && hot.Entry.IsDir) continue;
+            if (isRecentList && recentAdded++ >= recentLimit) break;
 
             var item = new UnifiedSearchItem(
                 hot.Entry.ItemKey,

@@ -83,6 +83,10 @@ public sealed class AppSettingsStore : IDisposable
             s => StringArray(s.FavoriteFolders),
             (s, e) => s with { FavoriteFolders = ReadStringArray(e) },
             StringArraySchema),
+        new(["search", "recentCount"], $"快捷搜索（主搜索框）未输入时显示的最近使用条目数：0 = 不显示，最大 {AppSettings.MaxLauncherRecentCount}",
+            s => JsonValue.Create(s.LauncherRecentCount),
+            (s, e) => s with { LauncherRecentCount = ReadInt(e) },
+            () => new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = AppSettings.MaxLauncherRecentCount }),
         new(["quickSwitch", "enabled"], "打开/保存对话框时自动贴靠显示 Quick Switch 侧边栏",
             s => JsonValue.Create(s.EnableQuickSwitch),
             (s, e) => s with { EnableQuickSwitch = e.GetBoolean() },
@@ -573,6 +577,7 @@ public sealed class AppSettingsStore : IDisposable
             ThemeId = themeId,
             HotKeyPreset = hotkey,
             FavoriteFolders = DistinctTrimmed(raw.FavoriteFolders),
+            LauncherRecentCount = Math.Clamp(raw.LauncherRecentCount, 0, AppSettings.MaxLauncherRecentCount),
             DisabledPlugins = DistinctTrimmed(raw.DisabledPlugins),
             PluginTriggerOverrides = overrides
         };
@@ -589,6 +594,16 @@ public sealed class AppSettingsStore : IDisposable
 
     private static string ReadString(JsonElement e)
         => e.ValueKind == JsonValueKind.String ? e.GetString()! : throw new InvalidOperationException("Expected string.");
+
+    private static int ReadInt(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Number) throw new InvalidOperationException("Expected number.");
+        if (e.TryGetInt32(out int value)) return value;
+
+        // 3.0 / 1e1 / out-of-range numbers: round, then let Normalize clamp to the allowed range.
+        double d = e.GetDouble();
+        return double.IsFinite(d) ? (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue) : throw new FormatException("Expected finite number.");
+    }
 
     private static ThemeColorMode ReadColorMode(JsonElement e)
         => Enum.TryParse(ReadString(e), ignoreCase: true, out ThemeColorMode mode) && Enum.IsDefined(mode)

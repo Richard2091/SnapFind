@@ -135,7 +135,10 @@ public partial class App : Application, IDisposable
         var orchestrator = new SearchOrchestrator(
             _frecency,
             _ipcClient,
-            builtInPlugins);
+            builtInPlugins)
+        {
+            EmptyQueryRecentLimit = _currentSettings.LauncherRecentCount
+        };
         _orchestrator = orchestrator;
         orchestrator.PluginCircuitOpened += (id, message) =>
             _ = Dispatcher.InvokeAsync(() => _viewModel?.ShowTransientStatus($"插件 {id} 连续出错，已临时停用 30 秒：{message}"));
@@ -495,6 +498,12 @@ public partial class App : Application, IDisposable
         if (previous.LaunchAtStartup != updated.LaunchAtStartup)
         {
             StartupRegistrationHelper.SetEnabled(updated.LaunchAtStartup);
+        }
+
+        if (previous.LauncherRecentCount != updated.LauncherRecentCount && _orchestrator is not null)
+        {
+            _orchestrator.EmptyQueryRecentLimit = updated.LauncherRecentCount;
+            _viewModel?.RefreshInitialHotItems();
         }
 
         bool pluginSettingsChanged =

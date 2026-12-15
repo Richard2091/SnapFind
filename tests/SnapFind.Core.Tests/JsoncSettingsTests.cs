@@ -209,6 +209,40 @@ public sealed class JsoncSettingsTests : IDisposable
     }
 
     [Fact]
+    public void Store_LauncherRecentCount_DefaultsToZero_RoundTrips_AndIsClamped()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        using var store = new AppSettingsStore(path);
+
+        AppSettings defaults = store.Load();
+        Assert.Equal(0, defaults.LauncherRecentCount);
+        Assert.Contains("\"recentCount\": 0", File.ReadAllText(path), StringComparison.Ordinal);
+
+        JsonNode recentSchema = JsonNode.Parse(File.ReadAllText(store.SchemaFilePath))!["properties"]!["search"]!["properties"]!["recentCount"]!;
+        Assert.Equal("integer", recentSchema["type"]!.GetValue<string>());
+        Assert.Equal(AppSettings.MaxLauncherRecentCount, recentSchema["maximum"]!.GetValue<int>());
+        Assert.Equal(0, recentSchema["default"]!.GetValue<int>());
+
+        store.Save(defaults with { LauncherRecentCount = 8 });
+        Assert.Contains("\"recentCount\": 8", File.ReadAllText(path), StringComparison.Ordinal);
+        Assert.Equal(8, store.Load().LauncherRecentCount);
+
+        File.WriteAllText(path, """{ "search": { "recentCount": 999 } }""");
+        Assert.Equal(AppSettings.MaxLauncherRecentCount, store.Load().LauncherRecentCount);
+
+        File.WriteAllText(path, """{ "search": { "recentCount": -3 } }""");
+        Assert.Equal(0, store.Load().LauncherRecentCount);
+
+        File.WriteAllText(path, """{ "search": { "recentCount": 7.6 } }""");
+        Assert.Equal(8, store.Load().LauncherRecentCount);
+
+        File.WriteAllText(path, """{ "search": { "recentCount": "10" }, "general": { "doubleCtrlHotKey": false } }""");
+        AppSettings wrongType = store.Load();
+        Assert.Equal(0, wrongType.LauncherRecentCount);
+        Assert.False(wrongType.EnableDoubleCtrlHotKey);
+    }
+
+    [Fact]
     public void Store_MigratesLegacySettingsJsonOnce()
     {
         string legacy = Path.Combine(_dir, "settings.json");
