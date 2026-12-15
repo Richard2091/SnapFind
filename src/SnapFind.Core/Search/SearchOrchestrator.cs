@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
+using SnapFind.Core.Metadata;
 using SnapFind.Core.Plugins;
+using SnapFind.Core.Search.Sorting;
 using SnapFind.PluginSdk;
 using SnapFind.Protocol;
 
@@ -36,6 +38,8 @@ public sealed class SearchOrchestrator
     private static readonly TimeSpan PluginHardTimeout = TimeSpan.FromMilliseconds(500);
     private const int PluginCircuitBreakThreshold = 3;
     private static readonly TimeSpan PluginCircuitCooldown = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ModifiedTimeProbeBudget = TimeSpan.FromMilliseconds(40);
+    private static readonly SortingSettings DefaultSorting = new();
 
     private readonly FrecencyStore _frecency;
     private readonly SnapFindIpcClient? _ipcClient;
@@ -45,17 +49,25 @@ public sealed class SearchOrchestrator
     private readonly ConcurrentDictionary<string, long> _pluginBrokenUntil = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pluginLastErrors = new(StringComparer.OrdinalIgnoreCase);
     private volatile int _emptyQueryRecentLimit;
+    private readonly Func<SortingSettings> _getSorting;
+    private readonly FileTimestampCache? _timestamps;
+    private readonly SearchResultSorter _sorter;
 
     public SearchOrchestrator(
         FrecencyStore frecency,
         SnapFindIpcClient? ipcClient,
         IReadOnlyList<ISnapFindPlugin> builtInPlugins,
-        IReadOnlyList<ISnapFindPlugin>? extensionPlugins = null)
+        IReadOnlyList<ISnapFindPlugin>? extensionPlugins = null,
+        Func<SortingSettings>? sortingProvider = null,
+        FileTimestampCache? timestamps = null)
     {
         _frecency = frecency;
         _ipcClient = ipcClient;
         _builtInPlugins = builtInPlugins;
         _extensionPlugins = extensionPlugins ?? [];
+        _getSorting = sortingProvider ?? (static () => DefaultSorting);
+        _timestamps = timestamps;
+        _sorter = new SearchResultSorter(frecency, timestamps);
     }
 
     /// <summary>Raised once when a plugin trips the circuit breaker (id, last error message).</summary>
@@ -206,7 +218,7 @@ public sealed class SearchOrchestrator
         bool isFinalBatch1 = isCommandPrefix || string.IsNullOrEmpty(effectiveQuery) || _ipcClient?.ConnectionState != IpcConnectionState.Connected;
         onBatch(new SearchBatchResult(
             BatchNumber: 1,
-            Items: TopSorted(merged),
+            Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
             ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
             IsFinal: isFinalBatch1));
 
@@ -267,7 +279,7 @@ public sealed class SearchOrchestrator
 
                 onBatch(new SearchBatchResult(
                     BatchNumber: 2,
-                    Items: TopSorted(merged),
+                    Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
                     ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
                     IsFinal: hasFilterPrefix || globalExtensions.Count == 0));
             }
@@ -299,7 +311,7 @@ public sealed class SearchOrchestrator
 
             onBatch(new SearchBatchResult(
                 BatchNumber: 3,
-                Items: TopSorted(merged),
+                Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
                 ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
                 IsFinal: true));
         }
@@ -342,7 +354,7 @@ public sealed class SearchOrchestrator
         bool canQueryIpc = !string.IsNullOrEmpty(trimmed) && _ipcClient is { ConnectionState: IpcConnectionState.Connected };
         onBatch(new SearchBatchResult(
             BatchNumber: 1,
-            Items: TopSorted(merged),
+            Items: await RankAsync(merged, trimmed, cancellationToken).ConfigureAwait(false),
             ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
             IsFinal: !canQueryIpc));
 
@@ -384,7 +396,7 @@ public sealed class SearchOrchestrator
 
             onBatch(new SearchBatchResult(
                 BatchNumber: 2,
-                Items: TopSorted(merged),
+                Items: await RankAsync(merged, trimmed, cancellationToken).ConfigureAwait(false),
                 ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
                 IsFinal: true));
         }
@@ -502,6 +514,27 @@ public sealed class SearchOrchestrator
         }
     }
 
+    /// <summary>
+    /// Applies the user's type priority + global rules (see <see cref="SearchResultSorter"/>) and keeps the Top-50.
+    /// </summary>
+    private async Task<List<UnifiedSearchItem>> RankAsync(
+        Dictionary<string, UnifiedSearchItem> merged,
+        string query,
+        CancellationToken cancellationToken)
+    {
+        SortingSettings sorting = _getSorting();
+        if (_timestamps is not null && merged.Count > 0 && sorting.UsesCriterion(SortCriterion.ModifiedTime))
+        {
+            await _timestamps.PrefetchAsync(merged.Keys.ToList(), ModifiedTimeProbeBudget, cancellationToken).ConfigureAwait(false);
+        }
+
+        return _sorter.Sort(merged.Values, sorting, query, MaxDisplayResults);
+    }
+
+    /// <summary>
+    /// Prefix-trigger mode lists a single plugin's own results, so that plugin's scores stay authoritative:
+    /// the user's type priority and global rules only apply to global (un-prefixed) search.
+    /// </summary>
     private static List<UnifiedSearchItem> TopSorted(Dictionary<string, UnifiedSearchItem> merged)
     {
         var list = merged.Values.ToList();

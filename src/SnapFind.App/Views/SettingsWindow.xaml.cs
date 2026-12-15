@@ -3,9 +3,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using Microsoft.Win32;
+using SnapFind.App.Behaviors;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Settings;
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
 using Wpf.Ui.Controls;
@@ -201,6 +203,82 @@ public partial class SettingsWindow : FluentWindow
         if (sender is Button { Tag: string path })
         {
             _vm.RemoveFavoriteFolder(path);
+        }
+    }
+
+    private void OnSortCategoryMoved(object sender, ItemMovedEventArgs e) => _vm.MoveSortCategory(e.OldIndex, e.NewIndex);
+    private void OnSortRuleMoved(object sender, ItemMovedEventArgs e) => _vm.MoveSortRule(e.OldIndex, e.NewIndex);
+    private void OnResetSortingClick(object sender, RoutedEventArgs e) => _vm.ResetSorting();
+
+    private void OnAddSortCategoryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ResultCategory category })
+        {
+            _vm.AddSortCategory(category);
+        }
+    }
+
+    private void OnRemoveSortCategoryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortCategoryRow row })
+        {
+            _vm.RemoveSortCategory(row.Category);
+        }
+    }
+
+    private void OnSortCategoryUpClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortCategoryRow row })
+        {
+            _vm.MoveSortCategory(row.Index, row.Index - 1);
+        }
+    }
+
+    private void OnSortCategoryDownClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortCategoryRow row })
+        {
+            _vm.MoveSortCategory(row.Index, row.Index + 1);
+        }
+    }
+
+    private void OnAddSortRuleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortCriterion criterion })
+        {
+            _vm.AddSortRule(criterion);
+        }
+    }
+
+    private void OnRemoveSortRuleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortRuleRow row })
+        {
+            _vm.RemoveSortRule(row.Criterion);
+        }
+    }
+
+    private void OnSortRuleUpClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortRuleRow row })
+        {
+            _vm.MoveSortRule(row.Index, row.Index - 1);
+        }
+    }
+
+    private void OnSortRuleDownClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortRuleRow row })
+        {
+            _vm.MoveSortRule(row.Index, row.Index + 1);
+        }
+    }
+
+    private void OnToggleSortDirectionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SortRuleRow row })
+        {
+            _vm.ToggleSortRuleDirection(row.Criterion);
         }
     }
 

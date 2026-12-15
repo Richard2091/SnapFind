@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
@@ -87,6 +88,16 @@ public sealed class AppSettingsStore : IDisposable
             s => JsonValue.Create(s.LauncherRecentCount),
             (s, e) => s with { LauncherRecentCount = ReadInt(e) },
             () => new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = AppSettings.MaxLauncherRecentCount }),
+        new(["sorting", "categoryPriority"],
+            "类型优先级：列出的类型按顺序排在最前，未列出的类型排在其后。可选 Application（应用程序）/ Folder（文件夹）/ File（全部文件）/ Document（文档）/ Image（图片）/ Video（视频）/ Audio（音频）/ Archive（压缩包）/ Executable（可执行程序）/ Code（代码与配置）",
+            s => CategoryArray(s.Sorting.CategoryPriority),
+            (s, e) => s with { Sorting = s.Sorting with { CategoryPriority = ReadCategoryArray(e) } },
+            CategoryArraySchema),
+        new(["sorting", "globalRules"],
+            "全局排序规则：在每个类型内部及未列出的类型中自上而下逐条比较，写作 \"规则\" 或 \"规则:desc\" / \"规则:asc\"。可选 SmartScore（综合相关度）/ MatchQuality（匹配程度）/ UsageFrequency（使用频率）/ RecentlyUsed（最近使用）/ ModifiedTime（修改时间）/ Name（名称）/ PathDepth（路径层级）",
+            s => RuleArray(s.Sorting.GlobalRules),
+            (s, e) => s with { Sorting = s.Sorting with { GlobalRules = ReadRuleArray(e) } },
+            RuleArraySchema),
         new(["quickSwitch", "enabled"], "打开/保存对话框时自动贴靠显示 Quick Switch 侧边栏",
             s => JsonValue.Create(s.EnableQuickSwitch),
             (s, e) => s with { EnableQuickSwitch = e.GetBoolean() },
@@ -114,6 +125,7 @@ public sealed class AppSettingsStore : IDisposable
         ("general", "常规"),
         ("appearance", "外观"),
         ("search", "搜索"),
+        ("sorting", "结果排序（也可在设置中心「结果排序」页拖动调整）"),
         ("quickSwitch", "Quick Switch 与资源管理器增强"),
         ("plugins", "第三方插件（plugins/<插件 ID>/，修改后重启 SnapFind 生效）")
     ];
@@ -579,7 +591,8 @@ public sealed class AppSettingsStore : IDisposable
             FavoriteFolders = DistinctTrimmed(raw.FavoriteFolders),
             LauncherRecentCount = Math.Clamp(raw.LauncherRecentCount, 0, AppSettings.MaxLauncherRecentCount),
             DisabledPlugins = DistinctTrimmed(raw.DisabledPlugins),
-            PluginTriggerOverrides = overrides
+            PluginTriggerOverrides = overrides,
+            Sorting = (raw.Sorting ?? new SortingSettings()).Normalize()
         };
     }
 
@@ -644,6 +657,88 @@ public sealed class AppSettingsStore : IDisposable
 
         return obj;
     }
+
+    private static ResultCategory[] ReadCategoryArray(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Expected array.");
+        var categories = new List<ResultCategory>();
+        foreach (JsonElement item in e.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String
+                && Enum.TryParse(item.GetString(), ignoreCase: true, out ResultCategory category)
+                && Enum.IsDefined(category))
+            {
+                categories.Add(category);
+            }
+        }
+
+        return [.. categories];
+    }
+
+    /// <summary>Rules are written as <c>"Criterion"</c> or <c>"Criterion:asc|desc"</c>; unknown entries are skipped.</summary>
+    private static SortRule[] ReadRuleArray(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Expected array.");
+        var rules = new List<SortRule>();
+        foreach (JsonElement item in e.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) continue;
+
+            string[] parts = item.GetString()!.Split(':', 2, StringSplitOptions.TrimEntries);
+            if (!Enum.TryParse(parts[0], ignoreCase: true, out SortCriterion criterion) || !Enum.IsDefined(criterion))
+            {
+                continue;
+            }
+
+            SortDirection direction = SortCatalog.GetDefaultDirection(criterion);
+            if (parts.Length == 2 && SortCatalog.IsReversible(criterion))
+            {
+                if (parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase)) direction = SortDirection.Ascending;
+                else if (parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase)) direction = SortDirection.Descending;
+            }
+
+            rules.Add(new SortRule(criterion, direction));
+        }
+
+        return [.. rules];
+    }
+
+    private static string FormatRule(SortRule rule)
+        => SortCatalog.IsReversible(rule.Criterion)
+            ? rule.Criterion.ToString() + (rule.Direction == SortDirection.Ascending ? ":asc" : ":desc")
+            : rule.Criterion.ToString();
+
+    private static JsonArray CategoryArray(IReadOnlyList<ResultCategory> categories)
+        => new(categories.Select(c => (JsonNode?)JsonValue.Create(c.ToString())).ToArray());
+
+    private static JsonArray RuleArray(IReadOnlyList<SortRule> rules)
+        => new(rules.Select(r => (JsonNode?)JsonValue.Create(FormatRule(r))).ToArray());
+
+    private static JsonObject CategoryArraySchema() => new()
+    {
+        ["type"] = "array",
+        ["uniqueItems"] = true,
+        ["items"] = new JsonObject
+        {
+            ["type"] = "string",
+            ["enum"] = new JsonArray(SortCatalog.AllCategories.Select(c => (JsonNode?)JsonValue.Create(c.ToString())).ToArray())
+        }
+    };
+
+    private static JsonObject RuleArraySchema() => new()
+    {
+        ["type"] = "array",
+        ["items"] = new JsonObject
+        {
+            ["type"] = "string",
+            ["enum"] = new JsonArray(SortCatalog.AllCriteria
+                .SelectMany(c => SortCatalog.IsReversible(c)
+                    ? new[] { c + ":desc", c + ":asc", c.ToString() }
+                    : new[] { c.ToString() })
+                .Select(s => (JsonNode?)JsonValue.Create(s))
+                .ToArray())
+        }
+    };
 
     private static JsonObject BooleanSchema() => new() { ["type"] = "boolean" };
 

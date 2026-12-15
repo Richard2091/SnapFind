@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Settings;
 using SnapFind.Core.Themes;
 using Xunit;
@@ -240,6 +241,64 @@ public sealed class JsoncSettingsTests : IDisposable
         AppSettings wrongType = store.Load();
         Assert.Equal(0, wrongType.LauncherRecentCount);
         Assert.False(wrongType.EnableDoubleCtrlHotKey);
+    }
+
+    [Fact]
+    public void Store_SortingRoundTripsAsReadableStrings_AndInsertsMissingSection()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, Crlf("""
+            {
+              "general": { "hotKey": "Alt+Space" },
+            }
+            """));
+
+        using var store = new AppSettingsStore(path);
+        AppSettings loaded = store.Load();
+        Assert.Empty(loaded.Sorting.CategoryPriority);
+        Assert.Equal(SortingSettings.DefaultGlobalRules, loaded.Sorting.GlobalRules);
+
+        store.Save(loaded with
+        {
+            Sorting = new SortingSettings
+            {
+                CategoryPriority = [ResultCategory.Application, ResultCategory.Folder],
+                GlobalRules = [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)]
+            }
+        });
+
+        JsonNode sorting = ParseJsonc(File.ReadAllText(path))!["sorting"]!;
+        Assert.Equal(["Application", "Folder"], sorting["categoryPriority"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Equal(["UsageFrequency:desc", "Name:asc"], sorting["globalRules"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        AppSettings reloaded = store.Load();
+        Assert.Equal([ResultCategory.Application, ResultCategory.Folder], reloaded.Sorting.CategoryPriority);
+        Assert.Equal(
+            [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)],
+            reloaded.Sorting.GlobalRules);
+    }
+
+    [Fact]
+    public void Store_SortingParsingIsLenient()
+    {
+        Assert.True(AppSettingsStore.TryParse("""
+            {
+              "sorting": {
+                "categoryPriority": ["image", "Nope", 3, "Folder"],
+                "globalRules": ["modifiedtime:ASC", "SmartScore:asc", "Bogus", "Name:sideways", "PathDepth"]
+              }
+            }
+            """, out AppSettings s, out string? error));
+        Assert.Null(error);
+        Assert.Equal([ResultCategory.Image, ResultCategory.Folder], s.Sorting.CategoryPriority);
+        Assert.Equal(
+            [
+                new SortRule(SortCriterion.ModifiedTime, SortDirection.Ascending),
+                new SortRule(SortCriterion.SmartScore, SortDirection.Descending), // fixed direction ignores ":asc"
+                new SortRule(SortCriterion.Name, SortDirection.Ascending), // unknown suffix keeps the default
+                new SortRule(SortCriterion.PathDepth, SortDirection.Ascending)
+            ],
+            s.Sorting.GlobalRules);
     }
 
     [Fact]

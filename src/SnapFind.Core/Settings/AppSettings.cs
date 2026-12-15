@@ -1,3 +1,4 @@
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
@@ -26,6 +27,8 @@ public sealed record AppSettings
     /// clamped to <see cref="MaxLauncherRecentCount"/>).
     /// </summary>
     public int LauncherRecentCount { get; init; }
+    /// <summary>Result ordering: type priority + global multi-key rules.</summary>
+    public SortingSettings Sorting { get; init; } = new();
 
     /// <summary>Third-party plugin IDs that must not be loaded.</summary>
     public IReadOnlyList<string> DisabledPlugins { get; init; } = [];

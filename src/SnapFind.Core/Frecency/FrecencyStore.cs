@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.Sqlite;
 
 namespace SnapFind.Core.Frecency;
@@ -172,6 +173,9 @@ public sealed class FrecencyStore : IAsyncDisposable
             _dbLock.Release();
         }
     }
+
+    public bool TryGetEntry(string itemKey, [MaybeNullWhen(false)] out FrecencyEntry entry)
+        => _entries.TryGetValue(itemKey, out entry);
 
     public double GetBoost(string itemKey, long? nowUtcTicks = null)
     {

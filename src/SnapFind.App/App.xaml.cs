@@ -35,6 +35,7 @@ public partial class App : Application, IDisposable
     private CancellationTokenSource? _wakeCts;
     private FrecencyStore? _frecency;
     private LazyMetadataEnricher? _metadataEnricher;
+    private FileTimestampCache? _timestampCache;
     private WpfIconCache? _iconCache;
     private SnapFindIpcClient? _ipcClient;
     private AppSettingsStore? _settingsStore;
@@ -136,10 +137,13 @@ public partial class App : Application, IDisposable
             sysPlugin.InitializeAsync(pluginContext));
 
         ISnapFindPlugin[] builtInPlugins = [appsPlugin, calcPlugin, sysPlugin];
+        _timestampCache = new FileTimestampCache();
         var orchestrator = new SearchOrchestrator(
             _frecency,
             _ipcClient,
-            builtInPlugins)
+            builtInPlugins,
+            sortingProvider: () => _currentSettings.Sorting,
+            timestamps: _timestampCache)
         {
             EmptyQueryRecentLimit = _currentSettings.LauncherRecentCount
         };
@@ -571,6 +575,9 @@ public partial class App : Application, IDisposable
 
         _metadataEnricher?.Dispose();
         _metadataEnricher = null;
+
+        _timestampCache?.Dispose();
+        _timestampCache = null;
 
         _iconCache?.Dispose();
         _iconCache = null;
