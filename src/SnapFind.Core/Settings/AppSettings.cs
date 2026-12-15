@@ -3,7 +3,8 @@ using SnapFind.Core.Themes;
 namespace SnapFind.Core.Settings;
 
 /// <summary>
-/// User preferences persisted to settings.json with Listary-inspired defaults.
+/// User preferences persisted to <c>settings.jsonc</c> (see <see cref="AppSettingsStore"/> for the on-disk layout)
+/// with Listary-inspired defaults.
 /// </summary>
 public sealed record AppSettings
 {
@@ -16,4 +17,10 @@ public sealed record AppSettings
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
+
+    /// <summary>Third-party plugin IDs that must not be loaded.</summary>
+    public IReadOnlyList<string> DisabledPlugins { get; init; } = [];
+
+    /// <summary>Plugin ID → replacement trigger keyword.</summary>
+    public IReadOnlyDictionary<string, string> PluginTriggerOverrides { get; init; } = new Dictionary<string, string>();
 }

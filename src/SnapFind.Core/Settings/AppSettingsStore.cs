@@ -1,50 +1,178 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
 
 /// <summary>
-/// Atomic JSON reader/writer for <see cref="AppSettings"/>.
+/// Single source of truth for preferences: <c>settings.jsonc</c> (comments + trailing commas allowed).
+/// <list type="bullet">
+/// <item>Saves are comment-preserving patches: only fields whose value changed are spliced via <see cref="JsoncPatcher"/>.</item>
+/// <item><c>settings.schema.json</c> is regenerated next to it on load for editor completion / validation.</item>
+/// <item>External edits are hot-reloaded (200 ms debounce); our own writes are recognised by content and never echo back.</item>
+/// <item>A legacy flat <c>settings.json</c> is migrated once and kept as <c>settings.json.bak</c>.</item>
+/// </list>
 /// </summary>
-public sealed class AppSettingsStore
+public sealed class AppSettingsStore : IDisposable
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
+    public const string SchemaFileName = "settings.schema.json";
+    private const string Newline = "\r\n";
+    private static readonly TimeSpan ReloadDebounce = TimeSpan.FromMilliseconds(200);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    private static readonly JsonDocumentOptions DocumentOptions = new()
     {
-        WriteIndented = true,
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    private static readonly JsonSerializerOptions LegacyOptions = new()
+    {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private readonly string _settingsFilePath;
-    private readonly Lock _ioLock = new();
+    private static readonly JsonSerializerOptions SchemaWriteOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
-    public AppSettingsStore(string settingsFilePath)
+    private readonly string _settingsFilePath;
+    private readonly string? _legacyJsonPath;
+    private readonly Lock _ioLock = new();
+    private string? _lastKnownText;
+    private FileSystemWatcher? _watcher;
+    private Timer? _debounceTimer;
+
+    private sealed record Field(
+        string[] Path,
+        string Description,
+        Func<AppSettings, JsonNode?> Get,
+        Func<AppSettings, JsonElement, AppSettings> Set,
+        Func<JsonObject> Schema);
+
+    private static readonly Field[] Fields =
+    [
+        new(["general", "hotKey"], "呼出主搜索框的全局热键，如 \"Alt+Space\"、\"Ctrl+Space\"、\"Ctrl+Shift+Space\"、\"Alt+F\"",
+            s => JsonValue.Create(s.HotKeyPreset),
+            (s, e) => s with { HotKeyPreset = ReadString(e) },
+            () => new JsonObject { ["type"] = "string", ["examples"] = new JsonArray("Alt+Space", "Ctrl+Space", "Ctrl+Shift+Space", "Alt+F") }),
+        new(["general", "doubleCtrlHotKey"], "连按两次 Ctrl 呼出搜索框",
+            s => JsonValue.Create(s.EnableDoubleCtrlHotKey),
+            (s, e) => s with { EnableDoubleCtrlHotKey = e.GetBoolean() },
+            BooleanSchema),
+        new(["general", "launchAtStartup"], "开机自启（静默驻留托盘）",
+            s => JsonValue.Create(s.LaunchAtStartup),
+            (s, e) => s with { LaunchAtStartup = e.GetBoolean() },
+            BooleanSchema),
+        new(["appearance", "theme"], "主题 ID：" + string.Join(" / ", BuiltInThemes.All.Select(t => t.Id)),
+            s => JsonValue.Create(s.ThemeId),
+            (s, e) => s with { ThemeId = ReadString(e) },
+            () => new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(BuiltInThemes.All.Select(t => (JsonNode?)JsonValue.Create(t.Id)).ToArray()) }),
+        new(["appearance", "colorMode"], "深浅色策略：System（跟随系统）/ Light / Dark",
+            s => JsonValue.Create(s.ColorMode.ToString()),
+            (s, e) => s with { ColorMode = ReadColorMode(e) },
+            () => new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(Enum.GetNames<ThemeColorMode>().Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()) }),
+        new(["search", "favoriteFolders"], "收藏目录：出现在 Quick Switch、资源管理器快捷菜单与空查询列表顶部",
+            s => StringArray(s.FavoriteFolders),
+            (s, e) => s with { FavoriteFolders = ReadStringArray(e) },
+            StringArraySchema),
+        new(["quickSwitch", "enabled"], "打开/保存对话框时自动贴靠显示 Quick Switch 侧边栏",
+            s => JsonValue.Create(s.EnableQuickSwitch),
+            (s, e) => s with { EnableQuickSwitch = e.GetBoolean() },
+            BooleanSchema),
+        new(["quickSwitch", "explorerDirectTyping"], "在资源管理器中直接打字即弹出迷你搜索框",
+            s => JsonValue.Create(s.EnableExplorerDirectTyping),
+            (s, e) => s with { EnableExplorerDirectTyping = e.GetBoolean() },
+            BooleanSchema),
+        new(["quickSwitch", "blankSpaceDoubleClick"], "双击资源管理器空白处弹出快捷菜单",
+            s => JsonValue.Create(s.EnableBlankSpaceDoubleClick),
+            (s, e) => s with { EnableBlankSpaceDoubleClick = e.GetBoolean() },
+            BooleanSchema),
+        new(["plugins", "disabled"], "停用的插件 ID 列表，如 [\"gh-search\"]",
+            s => StringArray(s.DisabledPlugins),
+            (s, e) => s with { DisabledPlugins = ReadStringArray(e) },
+            StringArraySchema),
+        new(["plugins", "triggerOverrides"], "触发词覆盖：{ \"插件 ID\": \"新触发词\" }",
+            s => StringMap(s.PluginTriggerOverrides),
+            (s, e) => s with { PluginTriggerOverrides = ReadStringMap(e) },
+            () => new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$" } }),
+    ];
+
+    private static readonly (string Key, string Title)[] Sections =
+    [
+        ("general", "常规"),
+        ("appearance", "外观"),
+        ("search", "搜索"),
+        ("quickSwitch", "Quick Switch 与资源管理器增强"),
+        ("plugins", "第三方插件（plugins/<插件 ID>/，修改后重启 SnapFind 生效）")
+    ];
+
+    public AppSettingsStore(string settingsFilePath, string? legacyJsonPath = null)
     {
         _settingsFilePath = settingsFilePath;
+        _legacyJsonPath = legacyJsonPath;
     }
 
     public string FilePath => _settingsFilePath;
+
+    public string SchemaFilePath => Path.Combine(Path.GetDirectoryName(_settingsFilePath) ?? string.Empty, SchemaFileName);
+
+    /// <summary>Why the last <see cref="Load"/> fell back to defaults (syntax error), or null.</summary>
+    public string? LastLoadError { get; private set; }
+
+    /// <summary>Raised (on a thread-pool thread) after an external editor saved a valid settings.jsonc.</summary>
+    public event Action<AppSettings>? ExternallyChanged;
+
+    /// <summary>Raised when an externally saved settings.jsonc cannot be parsed; the current settings stay active.</summary>
+    public event Action<string>? ExternalChangeFailed;
 
     public AppSettings Load()
     {
         lock (_ioLock)
         {
+            TryWriteSchema();
+
             if (!File.Exists(_settingsFilePath))
             {
+                AppSettings initial = TryReadLegacy(out bool migrated) ?? new AppSettings();
+                initial = Normalize(initial);
+                TryWriteAtomic(BuildTemplate(initial));
+                if (migrated)
+                {
+                    TryArchiveLegacy();
+                }
+
+                LastLoadError = null;
+                return initial;
+            }
+
+            string text;
+            try
+            {
+                text = ReadAllTextShared(_settingsFilePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LastLoadError = ex.Message;
                 return new AppSettings();
             }
 
-            try
+            _lastKnownText = text;
+            if (TryParse(text, out AppSettings parsed, out string? error))
             {
-                string json = File.ReadAllText(_settingsFilePath);
-                AppSettings? loaded = JsonSerializer.Deserialize<AppSettings>(json, SerializerOptions);
-                return Normalize(loaded);
+                LastLoadError = null;
+                return Normalize(parsed);
             }
-            catch
-            {
-                return new AppSettings();
-            }
+
+            LastLoadError = error;
+            return new AppSettings();
         }
     }
 
@@ -55,17 +183,367 @@ public sealed class AppSettingsStore
 
         lock (_ioLock)
         {
-            string? dir = Path.GetDirectoryName(_settingsFilePath);
-            if (!string.IsNullOrEmpty(dir))
+            string? existing = null;
+            try
             {
-                Directory.CreateDirectory(dir);
+                existing = File.Exists(_settingsFilePath) ? ReadAllTextShared(_settingsFilePath) : null;
+            }
+            catch (IOException)
+            {
+                // Treat as missing; the fresh template below still persists the change.
             }
 
-            string json = JsonSerializer.Serialize(normalized, SerializerOptions);
-            string tempPath = _settingsFilePath + ".tmp";
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _settingsFilePath, overwrite: true);
+            string updated;
+            if (existing is not null && TryParse(existing, out AppSettings onDisk, out _))
+            {
+                AppSettings current = Normalize(onDisk);
+                updated = existing;
+                foreach (Field field in Fields)
+                {
+                    JsonNode? desired = field.Get(normalized);
+                    if (!JsonNode.DeepEquals(desired, field.Get(current)))
+                    {
+                        updated = JsoncPatcher.SetValue(updated, field.Path, desired);
+                    }
+                }
+
+                if (string.Equals(updated, existing, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                if (existing is not null)
+                {
+                    BackupCorruptFile();
+                }
+
+                updated = BuildTemplate(normalized);
+            }
+
+            WriteAtomic(updated);
         }
+    }
+
+    public void StartWatching()
+    {
+        lock (_ioLock)
+        {
+            if (_watcher is not null) return;
+
+            string dir = Path.GetDirectoryName(Path.GetFullPath(_settingsFilePath))!;
+            Directory.CreateDirectory(dir);
+            _debounceTimer = new Timer(_ => OnDebouncedChange(), null, Timeout.Infinite, Timeout.Infinite);
+            _watcher = new FileSystemWatcher(dir, Path.GetFileName(_settingsFilePath))
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false
+            };
+            _watcher.Changed += OnFileSystemEvent;
+            _watcher.Created += OnFileSystemEvent;
+            _watcher.Renamed += OnFileSystemEvent;
+            _watcher.EnableRaisingEvents = true;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_ioLock)
+        {
+            _watcher?.Dispose();
+            _watcher = null;
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
+        }
+    }
+
+    /// <summary>Parses JSONC text into settings; fields with the wrong type keep their defaults.</summary>
+    public static bool TryParse(string text, out AppSettings settings, out string? error)
+    {
+        settings = new AppSettings();
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(text, DocumentOptions);
+        }
+        catch (JsonException ex)
+        {
+            error = string.Create(CultureInfo.InvariantCulture, $"第 {(ex.LineNumber ?? 0) + 1} 行附近语法错误：{ex.Message}");
+            return false;
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = "根节点必须是对象 { ... }";
+                return false;
+            }
+
+            foreach (Field field in Fields)
+            {
+                if (!TryNavigate(doc.RootElement, field.Path, out JsonElement el))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    settings = field.Set(settings, el);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException)
+                {
+                    // Wrong type for this field: keep its default, keep the rest of the file.
+                }
+            }
+        }
+
+        error = null;
+        return true;
+    }
+
+    /// <summary>Builds the commented default layout used for first run, migration and corrupt-file recovery.</summary>
+    public static string BuildTemplate(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var sb = new StringBuilder();
+        sb.Append("// SnapFind 配置文件（JSONC：支持 // 注释与尾逗号）").Append(Newline);
+        sb.Append("// · 设置页修改时只会精准替换对应字段，你手写的注释与排版会原样保留。").Append(Newline);
+        sb.Append("// · 外部编辑保存后约 200 ms 自动热重载；字段补全与校验见同目录 settings.schema.json。").Append(Newline);
+        sb.Append('{').Append(Newline);
+        sb.Append("  \"$schema\": \"./").Append(SchemaFileName).Append("\",").Append(Newline);
+
+        for (int s = 0; s < Sections.Length; s++)
+        {
+            (string key, string title) = Sections[s];
+            Field[] fields = Fields.Where(f => f.Path[0] == key).ToArray();
+            sb.Append(Newline);
+            sb.Append("  // ").Append(title).Append(Newline);
+            sb.Append("  \"").Append(key).Append("\": {").Append(Newline);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                Field f = fields[i];
+                sb.Append("    // ").Append(f.Description).Append(Newline);
+                sb.Append("    \"").Append(f.Path[1]).Append("\": ")
+                  .Append(JsoncPatcher.FormatValue(f.Get(settings), "    ", Newline, compact: false));
+                sb.Append(i < fields.Length - 1 ? "," : string.Empty).Append(Newline);
+            }
+
+            sb.Append("  }").Append(s < Sections.Length - 1 ? "," : string.Empty).Append(Newline);
+        }
+
+        sb.Append('}').Append(Newline);
+        return sb.ToString();
+    }
+
+    /// <summary>JSON Schema generated from the field table (theme IDs and enum names stay in sync with code).</summary>
+    public static string BuildSchema()
+    {
+        var defaults = new AppSettings();
+        var properties = new JsonObject
+        {
+            ["$schema"] = new JsonObject { ["type"] = "string" }
+        };
+
+        foreach ((string key, string title) in Sections)
+        {
+            var sectionProps = new JsonObject();
+            foreach (Field f in Fields.Where(f => f.Path[0] == key))
+            {
+                JsonObject schema = f.Schema();
+                schema["description"] = f.Description;
+                schema["default"] = f.Get(defaults)?.DeepClone();
+                sectionProps[f.Path[1]] = schema;
+            }
+
+            properties[key] = new JsonObject
+            {
+                ["type"] = "object",
+                ["description"] = title,
+                ["properties"] = sectionProps,
+                ["additionalProperties"] = false
+            };
+        }
+
+        var root = new JsonObject
+        {
+            ["$schema"] = "http://json-schema.org/draft-07/schema#",
+            ["title"] = "SnapFind settings.jsonc",
+            ["type"] = "object",
+            ["properties"] = properties,
+            ["allowTrailingCommas"] = true
+        };
+
+        return root.ToJsonString(SchemaWriteOptions) + Newline;
+    }
+
+    private void OnFileSystemEvent(object sender, FileSystemEventArgs e)
+    {
+        if (e is RenamedEventArgs && !string.Equals(e.FullPath, Path.GetFullPath(_settingsFilePath), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            _debounceTimer?.Change(ReloadDebounce, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnDebouncedChange()
+    {
+        string text;
+        try
+        {
+            text = ReadAllTextShared(_settingsFilePath);
+        }
+        catch (FileNotFoundException)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Editor still holds the file: retry shortly.
+            try
+            {
+                _debounceTimer?.Change(ReloadDebounce, Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            return;
+        }
+
+        lock (_ioLock)
+        {
+            // Our own patch/write (or a no-op save) — never echo it back.
+            if (string.Equals(text, _lastKnownText, StringComparison.Ordinal)) return;
+            _lastKnownText = text;
+        }
+
+        if (TryParse(text, out AppSettings parsed, out string? error))
+        {
+            ExternallyChanged?.Invoke(Normalize(parsed));
+        }
+        else
+        {
+            ExternalChangeFailed?.Invoke(error ?? "未知错误");
+        }
+    }
+
+    private AppSettings? TryReadLegacy(out bool migrated)
+    {
+        migrated = false;
+        if (_legacyJsonPath is null || !File.Exists(_legacyJsonPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            AppSettings? legacy = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_legacyJsonPath), LegacyOptions);
+            migrated = legacy is not null;
+            return legacy;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private void TryArchiveLegacy()
+    {
+        try
+        {
+            File.Move(_legacyJsonPath!, _legacyJsonPath + ".bak", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Harmless: settings.jsonc now takes precedence anyway.
+        }
+    }
+
+    private void TryWriteSchema()
+    {
+        try
+        {
+            string schema = BuildSchema();
+            string path = SchemaFilePath;
+            if (File.Exists(path) && string.Equals(File.ReadAllText(path), schema, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, schema, Utf8NoBom);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Schema is an editor convenience only.
+        }
+    }
+
+    private void BackupCorruptFile()
+    {
+        try
+        {
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            File.Copy(_settingsFilePath, $"{_settingsFilePath}.corrupt-{stamp}.bak", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void TryWriteAtomic(string text)
+    {
+        try
+        {
+            WriteAtomic(text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void WriteAtomic(string text)
+    {
+        string? dir = Path.GetDirectoryName(_settingsFilePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        string tempPath = _settingsFilePath + ".tmp";
+        File.WriteAllText(tempPath, text, Utf8NoBom);
+        _lastKnownText = text;
+        File.Move(tempPath, _settingsFilePath, overwrite: true);
+    }
+
+    private static string ReadAllTextShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    private static bool TryNavigate(JsonElement root, string[] path, out JsonElement element)
+    {
+        element = root;
+        foreach (string segment in path)
+        {
+            if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(segment, out element))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static AppSettings Normalize(AppSettings? raw)
@@ -77,19 +555,82 @@ public sealed class AppSettingsStore
 
         string themeId = BuiltInThemes.GetById(raw.ThemeId).Id;
         string hotkey = string.IsNullOrWhiteSpace(raw.HotKeyPreset) ? "Alt+Space" : raw.HotKeyPreset.Trim();
-        IReadOnlyList<string> favorites = raw.FavoriteFolders is null
-            ? []
-            : raw.FavoriteFolders
-                .Where(f => !string.IsNullOrWhiteSpace(f))
-                .Select(f => f.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (raw.PluginTriggerOverrides is not null)
+        {
+            foreach ((string id, string trigger) in raw.PluginTriggerOverrides)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(trigger))
+                {
+                    overrides[id.Trim()] = trigger.Trim();
+                }
+            }
+        }
 
         return raw with
         {
             ThemeId = themeId,
             HotKeyPreset = hotkey,
-            FavoriteFolders = favorites
+            FavoriteFolders = DistinctTrimmed(raw.FavoriteFolders),
+            DisabledPlugins = DistinctTrimmed(raw.DisabledPlugins),
+            PluginTriggerOverrides = overrides
         };
     }
+
+    private static string[] DistinctTrimmed(IReadOnlyList<string>? values)
+        => values is null
+            ? []
+            : values
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Select(v => v.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+    private static string ReadString(JsonElement e)
+        => e.ValueKind == JsonValueKind.String ? e.GetString()! : throw new InvalidOperationException("Expected string.");
+
+    private static ThemeColorMode ReadColorMode(JsonElement e)
+        => Enum.TryParse(ReadString(e), ignoreCase: true, out ThemeColorMode mode) && Enum.IsDefined(mode)
+            ? mode
+            : throw new FormatException("Unknown color mode.");
+
+    private static string[] ReadStringArray(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Expected array.");
+        return e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray();
+    }
+
+    private static Dictionary<string, string> ReadStringMap(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("Expected object.");
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty p in e.EnumerateObject())
+        {
+            if (p.Value.ValueKind == JsonValueKind.String)
+            {
+                map[p.Name] = p.Value.GetString()!;
+            }
+        }
+
+        return map;
+    }
+
+    private static JsonArray StringArray(IReadOnlyList<string> values)
+        => new(values.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+
+    private static JsonObject StringMap(IReadOnlyDictionary<string, string> map)
+    {
+        var obj = new JsonObject();
+        foreach ((string key, string value) in map.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            obj[key] = value;
+        }
+
+        return obj;
+    }
+
+    private static JsonObject BooleanSchema() => new() { ["type"] = "boolean" };
+
+    private static JsonObject StringArraySchema() => new() { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } };
 }

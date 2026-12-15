@@ -7,6 +7,7 @@ using SnapFind.App.Views;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Core.Settings;
@@ -38,6 +39,8 @@ public partial class App : Application, IDisposable
     private SnapFindIpcClient? _ipcClient;
     private AppSettingsStore? _settingsStore;
     private AppSettings _currentSettings = new();
+    private SearchOrchestrator? _orchestrator;
+    private ExtensionPluginSet? _extensionPlugins;
     private ThemeManager? _themeManager;
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
@@ -85,7 +88,7 @@ public partial class App : Application, IDisposable
         var paths = new AppPaths();
         paths.EnsureDirectories();
 
-        _settingsStore = new AppSettingsStore(paths.SettingsFilePath);
+        _settingsStore = new AppSettingsStore(paths.SettingsFilePath, paths.LegacySettingsFilePath);
         _currentSettings = _settingsStore.Load();
 
         _themeManager = new ThemeManager(Dispatcher);
@@ -124,10 +127,14 @@ public partial class App : Application, IDisposable
             calcPlugin.InitializeAsync(pluginContext),
             sysPlugin.InitializeAsync(pluginContext));
 
+        ISnapFindPlugin[] builtInPlugins = [appsPlugin, calcPlugin, sysPlugin];
         var orchestrator = new SearchOrchestrator(
             _frecency,
             _ipcClient,
-            [appsPlugin, calcPlugin, sysPlugin]);
+            builtInPlugins);
+        _orchestrator = orchestrator;
+        orchestrator.PluginCircuitOpened += (id, message) =>
+            _ = Dispatcher.InvokeAsync(() => _viewModel?.ShowTransientStatus($"插件 {id} 连续出错，已临时停用 30 秒：{message}"));
 
         _staWorker = new StaWorkerQueue();
         var explorerService = new ExplorerWindowService(_staWorker);
@@ -143,11 +150,29 @@ public partial class App : Application, IDisposable
             _ipcClient,
             pipeName,
             _staWorker.GetRecentDegradationLogs,
-            () => _currentSettings.FavoriteFolders);
+            () => _currentSettings.FavoriteFolders,
+            BuildPluginDiagnostics);
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
         _viewModel.RequestOpenSettings += OpenSettingsWindow;
         _viewModel.RequestToggleFavoriteFolder += ToggleFavoriteFolder;
+
+        _settingsStore.ExternallyChanged += reloaded =>
+            _ = Dispatcher.InvokeAsync(() => ApplySettings(reloaded, persist: false));
+        _settingsStore.ExternalChangeFailed += error =>
+            _ = Dispatcher.InvokeAsync(() => _viewModel?.ShowTransientStatus($"settings.jsonc 解析失败，已保留当前配置：{error}"));
+        _settingsStore.StartWatching();
+        if (_settingsStore.LastLoadError is { } loadError)
+        {
+            _viewModel.ShowTransientStatus($"settings.jsonc 解析失败，本次使用默认配置：{loadError}");
+        }
+
+        var pluginServices = new DefaultPluginHostServices(text => Dispatcher.Invoke(() => Clipboard.SetText(text)));
+        _ = LoadExtensionPluginsAsync(
+            paths.PluginsDirectory,
+            pluginContext,
+            pluginServices,
+            builtInPlugins.Select(p => p.Metadata.Id).ToArray());
 
         _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset);
         _mainWindow.RequestOpenSettings += OpenSettingsWindow;
@@ -299,6 +324,7 @@ public partial class App : Application, IDisposable
         _mainWindow?.ForceCloseForExit();
 
         if (_viewModel is not null) await _viewModel.DisposeAsync().ConfigureAwait(true);
+        if (_extensionPlugins is not null) await _extensionPlugins.DisposeAsync().ConfigureAwait(true);
         if (_ipcClient is not null) await _ipcClient.DisposeAsync().ConfigureAwait(true);
         if (_frecency is not null) await _frecency.DisposeAsync().ConfigureAwait(true);
 
@@ -356,11 +382,85 @@ public partial class App : Application, IDisposable
         _settingsViewModel?.RefreshAll();
     }
 
-    private void UpdateSettings(AppSettings updated)
+    private async Task LoadExtensionPluginsAsync(
+        string pluginsDirectory,
+        IPluginContext context,
+        IPluginHostServices services,
+        IReadOnlyCollection<string> reservedIds)
+    {
+        try
+        {
+            ExtensionPluginLoader.WriteReadmeIfMissing(pluginsDirectory);
+            AppSettings settings = _currentSettings;
+            ExtensionPluginSet set = await Task.Run(() => ExtensionPluginLoader.LoadAsync(
+                    pluginsDirectory,
+                    context,
+                    services,
+                    settings.DisabledPlugins,
+                    settings.PluginTriggerOverrides,
+                    reservedIds))
+                .ConfigureAwait(true);
+
+            _extensionPlugins = set;
+            _orchestrator?.SetExtensionPlugins(set.Plugins);
+
+            int failed = set.Reports.Count(r => r.State == PluginLoadState.Failed);
+            if (failed > 0)
+            {
+                _viewModel?.ShowTransientStatus($"{failed} 个插件加载失败，输入 >diag 查看详情");
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SnapFind.App] Extension plugin loading failed: {ex}");
+        }
+    }
+
+    private List<string> BuildPluginDiagnostics()
+    {
+        var lines = new List<string>
+        {
+            $"Settings: {_settingsStore?.FilePath}{(_settingsStore?.LastLoadError is { } err ? $" (load error: {err})" : string.Empty)}"
+        };
+
+        if (_extensionPlugins is null)
+        {
+            lines.Add("Extension plugins: loading…");
+        }
+        else
+        {
+            lines.AddRange(_extensionPlugins.FormatDiagnostics());
+        }
+
+        if (_orchestrator is not null)
+        {
+            lines.AddRange(_orchestrator.GetPluginFaultSummaries().Select(s => "Fault " + s));
+        }
+
+        return lines;
+    }
+
+    private void UpdateSettings(AppSettings updated) => ApplySettings(updated, persist: true);
+
+    /// <summary>
+    /// Applies settings to every live surface. <paramref name="persist"/> is false for hot reloads of an
+    /// externally edited settings.jsonc (the file already holds the new values).
+    /// </summary>
+    private void ApplySettings(AppSettings updated, bool persist)
     {
         AppSettings previous = _currentSettings;
         _currentSettings = updated;
-        _settingsStore?.Save(updated);
+        if (persist)
+        {
+            try
+            {
+                _settingsStore?.Save(updated);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                _viewModel?.ShowTransientStatus($"无法写入 settings.jsonc：{ex.Message}");
+            }
+        }
 
         _themeManager?.SetTheme(updated.ThemeId, updated.ColorMode);
 
@@ -392,6 +492,19 @@ public partial class App : Application, IDisposable
         {
             StartupRegistrationHelper.SetEnabled(updated.LaunchAtStartup);
         }
+
+        bool pluginSettingsChanged =
+            !previous.DisabledPlugins.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(updated.DisabledPlugins.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase) ||
+            previous.PluginTriggerOverrides.Count != updated.PluginTriggerOverrides.Count ||
+            previous.PluginTriggerOverrides.Any(kv => !updated.PluginTriggerOverrides.TryGetValue(kv.Key, out string? v) || !string.Equals(v, kv.Value, StringComparison.OrdinalIgnoreCase));
+
+        if (!persist)
+        {
+            _settingsViewModel?.RefreshAll();
+            _viewModel?.ShowTransientStatus(pluginSettingsChanged
+                ? "已应用 settings.jsonc 的修改；插件启用/触发词变更将在重启 SnapFind 后生效"
+                : "已应用 settings.jsonc 的外部修改");
+        }
     }
 
     private void TriggerReindex()
@@ -418,6 +531,8 @@ public partial class App : Application, IDisposable
 
         _themeManager?.Dispose();
         _themeManager = null;
+
+        _settingsStore?.Dispose();
 
         _inputHooks?.Dispose();
         _inputHooks = null;

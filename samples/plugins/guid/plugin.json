@@ -1,0 +1,10 @@
+{
+  // 示例：输入 `guid ` 生成新 GUID，回车复制（PowerShell oneshot 脚本插件）
+  "id": "guid",
+  "name": "GUID 生成器",
+  "version": "1.0.0",
+  "trigger": "guid",
+  "command": "powershell",
+  "args": ["-ExecutionPolicy", "Bypass", "-File", "main.ps1"],
+  "timeoutMs": 1500
+}
