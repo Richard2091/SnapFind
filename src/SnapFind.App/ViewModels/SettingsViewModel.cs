@@ -26,7 +26,7 @@ public sealed record ThemeChoiceItem(
 public sealed record ColorModeChoiceItem(ThemeColorMode Mode, string Label, bool IsSelected);
 public sealed record FavoriteFolderItem(string Name, string FullPath);
 
-public sealed class SettingsViewModel : INotifyPropertyChanged
+public sealed partial class SettingsViewModel : INotifyPropertyChanged
 {
     private readonly Func<AppSettings> _getSettings;
     private readonly Action<AppSettings> _updateSettings;
@@ -91,6 +91,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsFavoritesPage));
                 OnPropertyChanged(nameof(IsIntegrationPage));
                 OnPropertyChanged(nameof(IsServicePage));
+                OnPropertyChanged(nameof(IsSortingPage));
             }
         }
     }
@@ -100,6 +101,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public bool IsFavoritesPage => _selectedNavIndex == 2;
     public bool IsIntegrationPage => _selectedNavIndex == 3;
     public bool IsServicePage => _selectedNavIndex == 4;
+    public bool IsSortingPage => _selectedNavIndex == 5;
 
     public bool HasFavoriteFolders => FavoriteFolderItems.Count > 0;
     public bool IsFavoritesEmpty => FavoriteFolderItems.Count == 0;
@@ -285,6 +287,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(ServiceStatusSummary));
         OnPropertyChanged(nameof(ServiceRailStatus));
         OnPropertyChanged(nameof(ElevatedTaskStatusSummary));
+
+        RefreshSorting();
     }
 
     public void SelectTheme(string themeId)

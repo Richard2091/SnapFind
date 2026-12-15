@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
@@ -89,7 +90,8 @@ public sealed class AppSettingsStore
         {
             ThemeId = themeId,
             HotKeyPreset = hotkey,
-            FavoriteFolders = favorites
+            FavoriteFolders = favorites,
+            Sorting = (raw.Sorting ?? new SortingSettings()).Normalize()
         };
     }
 }

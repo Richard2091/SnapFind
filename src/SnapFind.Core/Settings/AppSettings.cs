@@ -1,3 +1,4 @@
+using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
@@ -16,4 +17,5 @@ public sealed record AppSettings
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
+    public SortingSettings Sorting { get; init; } = new();
 }

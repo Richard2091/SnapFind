@@ -34,6 +34,7 @@ public partial class App : Application, IDisposable
     private CancellationTokenSource? _wakeCts;
     private FrecencyStore? _frecency;
     private LazyMetadataEnricher? _metadataEnricher;
+    private FileTimestampCache? _timestampCache;
     private WpfIconCache? _iconCache;
     private SnapFindIpcClient? _ipcClient;
     private AppSettingsStore? _settingsStore;
@@ -124,10 +125,14 @@ public partial class App : Application, IDisposable
             calcPlugin.InitializeAsync(pluginContext),
             sysPlugin.InitializeAsync(pluginContext));
 
+        _timestampCache = new FileTimestampCache();
         var orchestrator = new SearchOrchestrator(
             _frecency,
             _ipcClient,
-            [appsPlugin, calcPlugin, sysPlugin]);
+            [appsPlugin, calcPlugin, sysPlugin],
+            extensionPlugins: null,
+            sortingProvider: () => _currentSettings.Sorting,
+            timestamps: _timestampCache);
 
         _staWorker = new StaWorkerQueue();
         var explorerService = new ExplorerWindowService(_staWorker);
@@ -430,6 +435,9 @@ public partial class App : Application, IDisposable
 
         _metadataEnricher?.Dispose();
         _metadataEnricher = null;
+
+        _timestampCache?.Dispose();
+        _timestampCache = null;
 
         _iconCache?.Dispose();
         _iconCache = null;
