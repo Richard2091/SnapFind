@@ -92,6 +92,9 @@ public sealed class Win32PlatformTests
     [InlineData(0x8002u, 100, 200, false, false, false)] // EVENT_OBJECT_SHOW non-#32770
     [InlineData(0x8002u, 100, 200, false, true, true)]   // EVENT_OBJECT_SHOW #32770
     [InlineData(0x8002u, 200, 200, false, false, true)]  // EVENT_OBJECT_SHOW active dialog
+    [InlineData(0x8003u, 100, 200, false, false, false)] // EVENT_OBJECT_HIDE unrelated HWND
+    [InlineData(0x8003u, 200, 200, false, false, true)]  // EVENT_OBJECT_HIDE active dialog
+    [InlineData(0x8003u, 200, 0, false, false, false)]   // EVENT_OBJECT_HIDE with no active dialog
     public void FileDialogTracker_ShouldReactToWinEvent_FiltersNoiseAndTracksDialog(
         uint eventType,
         long eventHwnd,
@@ -120,6 +123,47 @@ public sealed class Win32PlatformTests
     public void FileDialogTracker_ClassifyDialogKind_DetectsOpenSaveAndFolder(string title, string okButton, FileDialogKind expected)
     {
         Assert.Equal(expected, FileDialogTracker.ClassifyDialogKind(title, okButton));
+    }
+
+    [Theory]
+    [InlineData(true, true, false, false, true)]    // Vista+ open / save / pick-folder (DUIViewWndClassName)
+    [InlineData(true, false, false, false, true)]   // DUIViewWndClassName alone is conclusive (enumeration stops early)
+    [InlineData(false, true, false, true, true)]    // Classic Explorer-style GetOpenFileName (SHELLDLL_DefView + cmb13)
+    [InlineData(false, false, false, false, false)] // TaskDialog (#32770 → DirectUIHWND) and MessageBox
+    [InlineData(false, true, true, false, false)]   // PrintDlgEx: tabbed, printer list is a SHELLDLL_DefView
+    [InlineData(false, true, true, true, false)]    // Tabbed property sheet even with an edit at 1148
+    [InlineData(false, false, true, false, false)]  // Plain property sheet
+    [InlineData(false, true, false, false, false)]  // Shell view without a file-name box
+    public void FileDialogTracker_MatchesFileDialogLayout_OnlyAcceptsRealFileDialogs(
+        bool hasDuiView,
+        bool hasShellView,
+        bool hasTabControl,
+        bool hasFileNameBox,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            FileDialogTracker.MatchesFileDialogLayout(hasDuiView, hasShellView, hasTabControl, hasFileNameBox));
+    }
+
+    [Fact]
+    public async Task FileDialogTracker_StopThenRestart_CompletesCleanlyWithinTimeout()
+    {
+        using var tracker = new FileDialogTracker();
+        tracker.Start();
+        await Task.Delay(30);
+
+        Task cycle = Task.Run(() =>
+        {
+            tracker.Stop();
+            tracker.Stop();
+            tracker.Start();
+            tracker.Stop();
+            tracker.Start();
+        });
+        Task completed = await Task.WhenAny(cycle, Task.Delay(2000));
+        Assert.Same(cycle, completed);
+        await cycle;
     }
 
     [Fact]

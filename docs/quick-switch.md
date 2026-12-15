@@ -7,12 +7,17 @@
 ## 1. 对话框检测与右侧边栏贴靠（Quick Switch）
 
 ### 1.1 事件驱动检测（零轮询开销）
-通过 `SetWinEventHook` 订阅系统窗口事件（`EVENT_SYSTEM_FOREGROUND`、`EVENT_OBJECT_CREATE`、`EVENT_OBJECT_LOCATIONCHANGE`、`EVENT_OBJECT_DESTROY`）：
-1. 仅当前台窗口变化或新顶层窗口出现时，向后台 STA Worker 投递一次防抖检测任务（50ms 防抖）。
-2. **文件对话框判定规则**（满足其一即命中）：
-   - 窗口类名为 `#32770` 且内部包含标准 `DirectUIHWND` / `SHELLDLL_DefView`（现代 `IFileDialog`）或经典 `ComboBoxEx32` + `SysListView32` 文件列表控件。
-   - 覆盖 Chrome / Edge / VS Code / Electron / Office / 微信等调用系统原生文件对话框的第三方应用。
-   - 排除非文件类 `#32770`（如属性页、确认弹窗、打印对话框），并检测目标进程是否处于 UIPI 隔离的高权限状态。
+通过 `SetWinEventHook`（`WINEVENT_OUTOFCONTEXT`，专用消息循环线程）订阅窗口事件，**按需收窄钩子范围**：
+1. **全局**仅订阅 `EVENT_SYSTEM_FOREGROUND` 与 `EVENT_OBJECT_SHOW`（后者只对 `#32770` 触发检测）。
+2. `EVENT_OBJECT_DESTROY` / `EVENT_OBJECT_HIDE` / `EVENT_OBJECT_LOCATIONCHANGE` **只在文件对话框激活期间、只挂在该对话框所属线程上**；对话框关闭或失焦即卸载，平时不接收全系统的鼠标/光标位置事件。
+3. 前台 `#32770` 尚未可见或子控件未就绪时，每 35ms 复检一次，**同一 HWND 最多 28 次（约 1 秒）**，之后停止；聚焦的消息框 / TaskDialog 不会被持续轮询。
+4. **文件对话框判定规则**（仅以下两类命中）：
+   - 现代 `IFileDialog`（打开 / 保存 / 选择文件夹）：`#32770` 直接包含 `DUIViewWndClassName`。
+   - 经典 Explorer 风格 `GetOpenFileName`：`#32770` 包含 `SHELLDLL_DefView`，且存在文件名框（控件 ID `1148` cmb13 或 `1152` edt1），且**无** `SysTabControl32`。
+   - **不命中**：TaskDialog 类提示框（`#32770` → `DirectUIHWND`，如应用的“是否允许打开此文件”确认框）、`MessageBox`、属性页，以及打印对话框（`PrintDlgEx` 带标签页，其打印机列表也是 `SHELLDLL_DefView`）。仅有 `DirectUIHWND` 不再视为文件对话框。
+   - 覆盖 Chrome / Edge / VS Code / Electron / Office / 微信等调用系统原生文件对话框的第三方应用，并检测目标进程是否处于 UIPI 隔离的高权限状态。
+5. 激活 / 失活通知按发生顺序串行派发，快速的“出现 → 关闭”不会被乱序成“关闭 → 出现”而残留侧边栏。
+6. 在设置中关闭 Quick Switch 时彻底卸载全部钩子并释放 `Ctrl+G` 拦截目标，而不仅是隐藏侧边栏。
 
 ### 1.2 多屏 DPI 贴靠布局与焦点隔离
 - **DPI 与真实可视边界（防 7px 隐形边框缝隙）**：`SnapFind.App` 声明 `PerMonitorV2` DPI 感知；读取目标对话框坐标必须调用 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 剔除 Win10/11 约 7px 不可见阴影边框，再结合 `GetDpiForWindow` 换算物理像素与 WPF 逻辑像素（DIP）。

@@ -568,9 +568,15 @@ public partial class App : Application, IDisposable
             {
                 _dialogTracker?.Start();
             }
-            else if (_qsSidebar is { IsVisible: true })
+            else
             {
-                _qsSidebar.Hide();
+                // Remove the WinEvent hooks entirely and release the Ctrl+G target, not just the sidebar.
+                _dialogTracker?.Stop();
+                _inputHooks?.SetActiveFileDialogHwnd(0);
+                if (_qsSidebar is { IsVisible: true })
+                {
+                    _qsSidebar.Hide();
+                }
             }
         }
 
