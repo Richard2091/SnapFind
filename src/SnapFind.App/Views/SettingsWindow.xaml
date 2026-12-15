@@ -14,25 +14,18 @@
                  FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
 
     <Grid Background="{DynamicResource SfWindowBgBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <!-- Fluent TitleBar -->
-        <ui:TitleBar Grid.Row="0"
-                     Title="SnapFind 设置中心"
-                     Height="42"
+        <!-- 沉浸式标题栏：不再单独占一行。顶部一条 32px 的透明拖动区盖在侧栏与内容之上，
+             空白处拖动窗口、双击最大化 / 还原，右上角只留窗口按钮；侧栏和内容背景直通到窗口顶边 -->
+        <ui:TitleBar Panel.ZIndex="10"
+                     VerticalAlignment="Top"
+                     Height="32"
+                     Background="Transparent"
                      ShowMinimize="True"
                      ShowMaximize="True"
-                     ShowClose="True">
-            <ui:TitleBar.Icon>
-                <ui:SymbolIcon Symbol="Search24" FontSize="15" Foreground="{DynamicResource SfAccentBrush}" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+                     ShowClose="True" />
 
         <!-- Main Two-Column Body -->
-        <Grid Grid.Row="1">
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="228" />
                 <ColumnDefinition Width="*" />
@@ -42,7 +35,7 @@
             <Border Grid.Column="0"
                     Background="{DynamicResource SfNavRailBgBrush}"
                     BorderBrush="{DynamicResource SfDividerBrush}"
-                    BorderThickness="0,1,1,0"
+                    BorderThickness="0,0,1,0"
                     Padding="14,16,14,14">
                 <DockPanel LastChildFill="True">
                     <!-- Brand Header -->
@@ -163,12 +156,19 @@
             </Border>
 
             <!-- Right Content Stage -->
-            <Border Grid.Column="1"
-                    BorderBrush="{DynamicResource SfDividerBrush}"
-                    BorderThickness="0,1,0,0">
+            <Border Grid.Column="1">
                 <Grid>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="30,24,30,56">
-                        <StackPanel MaxWidth="620" HorizontalAlignment="Stretch">
+                    <!-- 内容可以一直滚到窗口顶边，滚进顶部 32px 拖动区时在这里渐隐，不和窗口按钮叠在一起。
+                         页首留白放在内容自己的 Margin 上：ScrollViewer 的 Padding 会变成视口边距，内容会被硬切掉 -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="30,0,30,56">
+                        <ScrollViewer.OpacityMask>
+                            <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0,36">
+                                <GradientStop Color="Transparent" Offset="0" />
+                                <GradientStop Color="Transparent" Offset="0.22" />
+                                <GradientStop Color="Black" Offset="1" />
+                            </LinearGradientBrush>
+                        </ScrollViewer.OpacityMask>
+                        <StackPanel MaxWidth="620" HorizontalAlignment="Stretch" Margin="0,44,0,0">
 
                             <!-- PAGE 0: GENERAL & HOTKEYS -->
                             <StackPanel Visibility="{Binding IsGeneralPage, Converter={StaticResource BoolToVis}}">
