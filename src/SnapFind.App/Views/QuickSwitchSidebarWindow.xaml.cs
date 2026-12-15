@@ -92,10 +92,19 @@ public partial class QuickSwitchSidebarWindow : Window
 
     private void ApplyDockBounds(DockLayoutResult dock)
     {
-        Left = dock.LeftDip - 6;
-        Top = dock.TopDip - 8;
-        Width = dock.WidthDip + 20;
-        Height = dock.HeightDip + 22;
+        // The dock rect is the visible card. Keep the dialog-facing side narrow (inside the dock gap)
+        // so the transparent shadow margin never covers or steals clicks from the dialog.
+        const double FacingPad = 4;
+        const double OuterPad = 24;
+        Thickness pad = dock.DockedOnLeft
+            ? new Thickness(OuterPad, 18, FacingPad, 30)
+            : new Thickness(FacingPad, 18, OuterPad, 30);
+
+        ShadowHost.Padding = pad;
+        Left = dock.LeftDip - pad.Left;
+        Top = dock.TopDip - pad.Top;
+        Width = dock.WidthDip + pad.Left + pad.Right;
+        Height = dock.HeightDip + pad.Top + pad.Bottom;
     }
 
     private void OnSearchBoxMouseDown(object sender, MouseButtonEventArgs e)

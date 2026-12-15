@@ -1,0 +1,10 @@
+{
+  // 示例：输入 `ws 关键词`，在常用站点中搜索（Python oneshot 脚本插件）
+  "id": "web-search",
+  "name": "网页搜索",
+  "version": "1.0.0",
+  "trigger": "ws",
+  "command": "py",
+  "args": ["-3", "main.py"],
+  "timeoutMs": 1500
+}

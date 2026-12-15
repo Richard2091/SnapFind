@@ -5,9 +5,11 @@ public sealed class AppPaths
     public string DataDirectory { get; }
     public bool IsPortable { get; }
     public string FrecencyDbPath => Path.Combine(DataDirectory, "frecency.db");
-    public string SettingsFilePath => Path.Combine(DataDirectory, "settings.json");
+    public string SettingsFilePath => Path.Combine(DataDirectory, "settings.jsonc");
+    public string LegacySettingsFilePath => Path.Combine(DataDirectory, "settings.json");
     public string LogsDirectory => Path.Combine(DataDirectory, "logs");
     public string ThemesDirectory => Path.Combine(DataDirectory, "themes");
+    public string PluginsDirectory => Path.Combine(DataDirectory, "plugins");
 
     public AppPaths(string? overrideDataDirectory = null, string? baseDirectory = null)
     {
@@ -30,5 +32,6 @@ public sealed class AppPaths
         Directory.CreateDirectory(DataDirectory);
         Directory.CreateDirectory(LogsDirectory);
         Directory.CreateDirectory(ThemesDirectory);
+        Directory.CreateDirectory(PluginsDirectory);
     }
 }

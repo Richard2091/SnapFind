@@ -3,6 +3,7 @@ using System.Diagnostics;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Search.Sorting;
 using SnapFind.PluginSdk;
 using SnapFind.Protocol;
@@ -18,7 +19,8 @@ public sealed record UnifiedSearchItem(
     string SourceKind,
     int[][] MatchRanges,
     ISnapFindPlugin? OwnerPlugin = null,
-    SearchResultItem? PluginPayload = null);
+    SearchResultItem? PluginPayload = null,
+    bool DelegatesExecution = false);
 
 public sealed record SearchBatchResult(
     int BatchNumber,
@@ -35,14 +37,17 @@ public sealed class SearchOrchestrator
     private static readonly TimeSpan IpcHardTimeout = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan PluginHardTimeout = TimeSpan.FromMilliseconds(500);
     private const int PluginCircuitBreakThreshold = 3;
+    private static readonly TimeSpan PluginCircuitCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ModifiedTimeProbeBudget = TimeSpan.FromMilliseconds(40);
     private static readonly SortingSettings DefaultSorting = new();
 
     private readonly FrecencyStore _frecency;
     private readonly SnapFindIpcClient? _ipcClient;
     private readonly IReadOnlyList<ISnapFindPlugin> _builtInPlugins;
-    private readonly IReadOnlyList<ISnapFindPlugin> _extensionPlugins;
+    private volatile IReadOnlyList<ISnapFindPlugin> _extensionPlugins;
     private readonly ConcurrentDictionary<string, int> _pluginFailureCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _pluginBrokenUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _pluginLastErrors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<SortingSettings> _getSorting;
     private readonly FileTimestampCache? _timestamps;
     private readonly SearchResultSorter _sorter;
@@ -62,6 +67,29 @@ public sealed class SearchOrchestrator
         _getSorting = sortingProvider ?? (static () => DefaultSorting);
         _timestamps = timestamps;
         _sorter = new SearchResultSorter(frecency, timestamps);
+    }
+
+    /// <summary>Raised once when a plugin trips the circuit breaker (id, last error message).</summary>
+    public event Action<string, string>? PluginCircuitOpened;
+
+    public IReadOnlyList<ISnapFindPlugin> ExtensionPlugins => _extensionPlugins;
+
+    /// <summary>Swaps in third-party plugins once background loading finishes.</summary>
+    public void SetExtensionPlugins(IReadOnlyList<ISnapFindPlugin> plugins) => _extensionPlugins = plugins ?? [];
+
+    /// <summary>Per-plugin failure summary for the &gt;diag report.</summary>
+    public IReadOnlyList<string> GetPluginFaultSummaries()
+    {
+        long now = Stopwatch.GetTimestamp();
+        return _pluginLastErrors
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv =>
+            {
+                int fails = _pluginFailureCounts.TryGetValue(kv.Key, out int f) ? f : 0;
+                bool open = _pluginBrokenUntil.TryGetValue(kv.Key, out long until) && now < until;
+                return $"{kv.Key}: consecutiveFailures={fails}{(open ? " [circuit open]" : string.Empty)} last=\"{kv.Value}\"";
+            })
+            .ToList();
     }
 
     public static void ParseFilterPrefix(string rawTrimmed, out string effectiveQuery, out SearchFilter filter)
@@ -99,6 +127,36 @@ public sealed class SearchOrchestrator
         ArgumentNullException.ThrowIfNull(onBatch);
         long start = Stopwatch.GetTimestamp();
         string trimmed = rawQuery.Trim();
+        IReadOnlyList<ISnapFindPlugin> extensions = _extensionPlugins;
+
+        // ---------------------------------------------------------------------
+        // Prefix-trigger mode ("gh snapfind"): exclusive to the plugins owning that
+        // trigger. Triggered plugins (incl. every script plugin) never take part in
+        // un-prefixed global typing.
+        // ---------------------------------------------------------------------
+        List<(ISnapFindPlugin Plugin, SearchQuery Query)> triggered = [];
+        foreach (ISnapFindPlugin plugin in extensions)
+        {
+            if (plugin.Metadata.TriggerKeywords.Count > 0 &&
+                PluginTriggerMatcher.TryMatch(plugin.Metadata.TriggerKeywords, rawQuery, out string trigger, out string remainder))
+            {
+                triggered.Add((plugin, new SearchQuery(rawQuery, remainder, trigger)));
+            }
+        }
+
+        if (triggered.Count > 0)
+        {
+            var triggeredMerged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
+            MergeItems(triggeredMerged, await QueryPluginsSafeAsync(triggered, delegatesExecution: true, cancellationToken).ConfigureAwait(false));
+            onBatch(new SearchBatchResult(
+                BatchNumber: 1,
+                Items: TopSorted(triggeredMerged),
+                ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
+                IsFinal: true));
+            return;
+        }
+
+        List<ISnapFindPlugin> globalExtensions = extensions.Where(p => p.Metadata.TriggerKeywords.Count == 0).ToList();
         ParseFilterPrefix(trimmed, out string effectiveQuery, out SearchFilter filter);
         bool hasFilterPrefix = filter != SearchFilter.All;
         bool isCommandPrefix = !hasFilterPrefix && (trimmed.StartsWith('=') || trimmed.StartsWith('>'));
@@ -131,7 +189,11 @@ public sealed class SearchOrchestrator
 
         if (!hasFilterPrefix)
         {
-            List<UnifiedSearchItem> builtInItems = await QueryPluginsSafeAsync(_builtInPlugins, rawQuery, trimmed, cancellationToken)
+            var builtInQuery = new SearchQuery(rawQuery, trimmed);
+            List<UnifiedSearchItem> builtInItems = await QueryPluginsSafeAsync(
+                    _builtInPlugins.Select(p => (p, builtInQuery)).ToList(),
+                    delegatesExecution: false,
+                    cancellationToken)
                 .ConfigureAwait(false);
             MergeItems(merged, builtInItems);
         }
@@ -202,7 +264,7 @@ public sealed class SearchOrchestrator
                     BatchNumber: 2,
                     Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
                     ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
-                    IsFinal: hasFilterPrefix || _extensionPlugins.Count == 0));
+                    IsFinal: hasFilterPrefix || globalExtensions.Count == 0));
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -217,9 +279,13 @@ public sealed class SearchOrchestrator
         // ---------------------------------------------------------------------
         // Batch 3 (async, 500 ms timeout + circuit breaker): Extension plugins
         // ---------------------------------------------------------------------
-        if (!hasFilterPrefix && _extensionPlugins.Count > 0)
+        if (!hasFilterPrefix && globalExtensions.Count > 0)
         {
-            List<UnifiedSearchItem> extItems = await QueryPluginsSafeAsync(_extensionPlugins, rawQuery, trimmed, cancellationToken)
+            var extQuery = new SearchQuery(rawQuery, trimmed);
+            List<UnifiedSearchItem> extItems = await QueryPluginsSafeAsync(
+                    globalExtensions.Select(p => (p, extQuery)).ToList(),
+                    delegatesExecution: true,
+                    cancellationToken)
                 .ConfigureAwait(false);
             if (extItems.Count > 0)
             {
@@ -326,32 +392,31 @@ public sealed class SearchOrchestrator
     }
 
     private async Task<List<UnifiedSearchItem>> QueryPluginsSafeAsync(
-        IReadOnlyList<ISnapFindPlugin> plugins,
-        string rawQuery,
-        string trimmed,
+        IReadOnlyList<(ISnapFindPlugin Plugin, SearchQuery Query)> targets,
+        bool delegatesExecution,
         CancellationToken cancellationToken)
     {
-        if (plugins.Count == 0)
+        if (targets.Count == 0)
         {
             return [];
         }
 
-        var query = new SearchQuery(rawQuery, trimmed);
-        var tasks = plugins.Select(async plugin =>
+        var tasks = targets.Select(async target =>
         {
+            (ISnapFindPlugin plugin, SearchQuery query) = target;
             string id = plugin.Metadata.Id;
-            if (_pluginFailureCounts.TryGetValue(id, out int fails) && fails >= PluginCircuitBreakThreshold)
+            if (IsCircuitOpen(id))
             {
                 return [];
             }
 
             using var pluginCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            pluginCts.CancelAfter(PluginHardTimeout);
+            pluginCts.CancelAfter(plugin is IPluginQueryTimeoutPolicy policy ? policy.QueryTimeout : PluginHardTimeout);
 
             try
             {
                 IReadOnlyList<SearchResultItem> items = await plugin.QueryAsync(query, pluginCts.Token).ConfigureAwait(false);
-                _pluginFailureCounts[id] = 0;
+                RecordPluginSuccess(id);
 
                 List<UnifiedSearchItem> mapped = new(items.Count);
                 foreach (SearchResultItem item in items)
@@ -364,9 +429,10 @@ public sealed class SearchOrchestrator
                         false,
                         item.BaseScore + boost,
                         item.IconKey ?? "plugin",
-                        ComputeSimpleRanges(item.Title, trimmed),
+                        ComputeSimpleRanges(item.Title, query.QueryText),
                         plugin,
-                        item));
+                        item,
+                        delegatesExecution));
                 }
 
                 return mapped;
@@ -375,9 +441,9 @@ public sealed class SearchOrchestrator
             {
                 throw;
             }
-            catch
+            catch (Exception ex)
             {
-                _pluginFailureCounts.AddOrUpdate(id, 1, static (_, c) => c + 1);
+                RecordPluginFailure(id, ex is OperationCanceledException ? "查询超时" : ex.Message);
                 return [];
             }
         });
@@ -390,6 +456,34 @@ public sealed class SearchOrchestrator
         }
 
         return all;
+    }
+
+    private bool IsCircuitOpen(string id)
+    {
+        // Half-open after the cooldown: one more attempt is allowed; another failure re-opens it.
+        return _pluginBrokenUntil.TryGetValue(id, out long until) && Stopwatch.GetTimestamp() < until;
+    }
+
+    private void RecordPluginSuccess(string id)
+    {
+        _pluginFailureCounts[id] = 0;
+        _pluginBrokenUntil.TryRemove(id, out _);
+    }
+
+    private void RecordPluginFailure(string id, string message)
+    {
+        _pluginLastErrors[id] = message;
+        int fails = _pluginFailureCounts.AddOrUpdate(id, 1, static (_, c) => c + 1);
+        if (fails < PluginCircuitBreakThreshold)
+        {
+            return;
+        }
+
+        _pluginBrokenUntil[id] = Stopwatch.GetTimestamp() + (long)(PluginCircuitCooldown.TotalSeconds * Stopwatch.Frequency);
+        if (fails == PluginCircuitBreakThreshold)
+        {
+            PluginCircuitOpened?.Invoke(id, message);
+        }
     }
 
     private static void MergeItems(Dictionary<string, UnifiedSearchItem> merged, IEnumerable<UnifiedSearchItem> incoming)
@@ -418,6 +512,22 @@ public sealed class SearchOrchestrator
         }
 
         return _sorter.Sort(merged.Values, sorting, query, MaxDisplayResults);
+    }
+
+    /// <summary>
+    /// Prefix-trigger mode lists a single plugin's own results, so that plugin's scores stay authoritative:
+    /// the user's type priority and global rules only apply to global (un-prefixed) search.
+    /// </summary>
+    private static List<UnifiedSearchItem> TopSorted(Dictionary<string, UnifiedSearchItem> merged)
+    {
+        var list = merged.Values.ToList();
+        list.Sort(static (a, b) => b.FinalScore.CompareTo(a.FinalScore));
+        if (list.Count > MaxDisplayResults)
+        {
+            list.RemoveRange(MaxDisplayResults, list.Count - MaxDisplayResults);
+        }
+
+        return list;
     }
 
     private static int[][] ComputeSimpleRanges(string title, string query)

@@ -223,16 +223,25 @@ public partial class ExplorerMiniSearchWindow : Window
         Rect work = SystemParameters.WorkArea;
         (double LeftDip, double TopDip, double WidthDip, double HeightDip)? bounds = DwmBackdropHelper.GetWindowBoundsDip(explorerHwnd);
 
+        // Placement is expressed for the visible card; the window adds the transparent shadow padding around it.
+        Thickness pad = ShadowHost.Padding;
+        double cardWidth = Width - pad.Left - pad.Right;
+        double cardRight;
+        double cardTop;
+
         if (bounds is { } b && b.WidthDip > 380 && b.HeightDip > 260)
         {
-            Left = Math.Clamp(b.LeftDip + b.WidthDip - Width - 4, work.Left + 4, work.Right - Width - 4);
-            Top = Math.Clamp(b.TopDip + b.HeightDip - 248 - 4, work.Top + 4, work.Bottom - 268);
+            cardRight = Math.Clamp(b.LeftDip + b.WidthDip - 18, work.Left + 18 + cardWidth, work.Right - 18);
+            cardTop = Math.Clamp(b.TopDip + b.HeightDip - 238, work.Top + 18, work.Bottom - 254);
         }
         else
         {
-            Left = work.Right - Width - 10;
-            Top = work.Bottom - 290;
+            cardRight = work.Right - 24;
+            cardTop = work.Bottom - 276;
         }
+
+        Left = cardRight + pad.Right - Width;
+        Top = cardTop - pad.Top;
     }
 
     private void OnImePreEditUpdate(object sender, TextCompositionEventArgs e)

@@ -123,8 +123,14 @@ public partial class ExplorerQuickMenuWindow : Window
 
         (double xDip, double yDip) = DwmBackdropHelper.ScreenPixelsToDip(evt.ScreenX, evt.ScreenY, evt.ExplorerHwnd);
         Rect work = SystemParameters.WorkArea;
-        Left = Math.Clamp(xDip + 4, work.Left + 6, work.Right - Width - 6);
-        Top = Math.Clamp(yDip + 4, work.Top + 6, work.Bottom - 260);
+
+        // Position the visible card just below-right of the cursor; the shadow padding surrounds it.
+        Thickness pad = ShadowHost.Padding;
+        double cardWidth = Width - pad.Left - pad.Right;
+        double cardLeft = Math.Clamp(xDip + 16, work.Left + 18, work.Right - cardWidth - 18);
+        double cardTop = Math.Clamp(yDip + 16, work.Top + 18, work.Bottom - 248);
+        Left = cardLeft - pad.Left;
+        Top = cardTop - pad.Top;
 
         Show();
         DwmBackdropHelper.ForceActivateWindow(_hwnd);

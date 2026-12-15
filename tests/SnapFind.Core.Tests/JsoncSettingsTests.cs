@@ -1,0 +1,347 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SnapFind.Core.Search.Sorting;
+using SnapFind.Core.Settings;
+using SnapFind.Core.Themes;
+using Xunit;
+
+namespace SnapFind.Core.Tests;
+
+public sealed class JsoncSettingsTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"SnapFind_Jsonc_{Guid.NewGuid():N}");
+
+    public JsoncSettingsTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static string Crlf(string text) => text.ReplaceLineEndings("\r\n");
+
+    private static JsonNode? ParseJsonc(string text)
+        => JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+
+    // ------------------------------------------------------------------ JsoncPatcher
+
+    [Fact]
+    public void Patcher_ReplacesOnlyTheTargetValue_KeepingCommentsCrlfAndMultibyteText()
+    {
+        string input = Crlf("""
+            // 用户注释：保持原样 ✓
+            {
+              /* 块注释 */ "general": {
+                "hotKey": "Alt+Space", // 行尾注释
+                "label": "中文 \"引号\" 文本"
+              },
+              "after": true
+            }
+            """);
+
+        string output = JsoncPatcher.SetValue(input, ["general", "hotKey"], JsonValue.Create("Ctrl+Space"));
+
+        Assert.Equal(input.Replace("\"Alt+Space\"", "\"Ctrl+Space\"", StringComparison.Ordinal), output);
+
+        string output2 = JsoncPatcher.SetValue(input, ["general", "label"], JsonValue.Create("新值"));
+        Assert.Equal(input.Replace("\"中文 \\\"引号\\\" 文本\"", "\"新值\"", StringComparison.Ordinal), output2);
+    }
+
+    [Fact]
+    public void Patcher_InsertsIntoExistingParent_AddingCommaAfterLastMemberEvenWithTrailingComment()
+    {
+        string input = Crlf("""
+            {
+              "general": {
+                "hotKey": "Alt+Space" // 注释里的逗号, 不算
+              }
+            }
+            """);
+
+        string output = JsoncPatcher.SetValue(input, ["general", "launchAtStartup"], JsonValue.Create(true));
+
+        Assert.Equal(Crlf("""
+            {
+              "general": {
+                "hotKey": "Alt+Space", // 注释里的逗号, 不算
+                "launchAtStartup": true
+              }
+            }
+            """), output);
+    }
+
+    [Fact]
+    public void Patcher_RespectsExistingTrailingComma()
+    {
+        string input = "{\n  \"a\": 1,\n}\n";
+        string output = JsoncPatcher.SetValue(input, ["b"], JsonValue.Create(2));
+        Assert.Equal("{\n  \"a\": 1,\n  \"b\": 2,\n}\n", output);
+    }
+
+    [Fact]
+    public void Patcher_CreatesMissingParentObjectsWithMultiLineLayout()
+    {
+        string input = "{\n  \"general\": {}\n}\n";
+        string output = JsoncPatcher.SetValue(input, ["plugins", "disabled"], new JsonArray("a", "b"));
+
+        Assert.Equal("{\n  \"general\": {},\n  \"plugins\": {\n    \"disabled\": [\n      \"a\",\n      \"b\"\n    ]\n  }\n}\n", output);
+        Assert.Equal(["a", "b"], ParseJsonc(output)!["plugins"]!["disabled"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void Patcher_HandlesInlineObjects()
+    {
+        Assert.Equal("{ \"a\": 1, \"b\": \"x\" }", JsoncPatcher.SetValue("{ \"a\": 1 }", ["b"], JsonValue.Create("x")));
+        Assert.Equal("{ \"b\": { \"c\": true } }", JsoncPatcher.SetValue("{}", ["b", "c"], JsonValue.Create(true)));
+        Assert.Equal("{ \"a\": 1, \"b\": 2 }", JsoncPatcher.SetValue("{ \"a\": 1, }", ["b"], JsonValue.Create(2)));
+    }
+
+    [Fact]
+    public void Patcher_ReplacesMultiLineArraysAndNonObjectIntermediates()
+    {
+        string input = "{\n  \"list\": [\n    \"x\",\n    \"y\"\n  ],\n  \"plugins\": 5\n}";
+
+        string shrunk = JsoncPatcher.SetValue(input, ["list"], new JsonArray());
+        Assert.Equal("{\n  \"list\": [],\n  \"plugins\": 5\n}", shrunk);
+
+        string replaced = JsoncPatcher.SetValue(input, ["plugins", "disabled"], new JsonArray("z"));
+        Assert.Equal(["z"], ParseJsonc(replaced)!["plugins"]!["disabled"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Contains("\"x\"", replaced, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Patcher_IgnoresSameNamedKeysOutsideThePath()
+    {
+        string input = "{\n  \"other\": { \"hotKey\": \"keep\" },\n  \"general\": { \"hotKey\": \"old\" }\n}";
+        string output = JsoncPatcher.SetValue(input, ["general", "hotKey"], JsonValue.Create("new"));
+        Assert.Equal("{\n  \"other\": { \"hotKey\": \"keep\" },\n  \"general\": { \"hotKey\": \"new\" }\n}", output);
+    }
+
+    // ------------------------------------------------------------------ AppSettingsStore
+
+    [Fact]
+    public void Store_FirstLoadWritesCommentedTemplateAndSchema()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        using var store = new AppSettingsStore(path);
+
+        AppSettings settings = store.Load();
+        Assert.Null(store.LastLoadError);
+        Assert.Equal(new AppSettings().HotKeyPreset, settings.HotKeyPreset);
+
+        string text = File.ReadAllText(path);
+        Assert.StartsWith("// SnapFind", text, StringComparison.Ordinal);
+        Assert.Contains("\"$schema\": \"./settings.schema.json\"", text, StringComparison.Ordinal);
+        Assert.Contains("\r\n", text, StringComparison.Ordinal);
+        Assert.False(File.ReadAllBytes(path).AsSpan().StartsWith(Encoding.UTF8.Preamble), "settings.jsonc must be UTF-8 without BOM");
+        Assert.True(AppSettingsStore.TryParse(text, out _, out _));
+
+        JsonNode schema = JsonNode.Parse(File.ReadAllText(store.SchemaFilePath))!;
+        JsonNode themeEnum = schema["properties"]!["appearance"]!["properties"]!["theme"]!["enum"]!;
+        Assert.Equal(BuiltInThemes.All.Count, themeEnum.AsArray().Count);
+        Assert.NotNull(schema["properties"]!["plugins"]!["properties"]!["triggerOverrides"]);
+    }
+
+    [Fact]
+    public void Store_SavePatchesOnlyChangedFields_AndKeepsUserComments()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, Crlf("""
+            // 我自己的说明，不要删
+            {
+              "general": {
+                "hotKey": "Alt+Space", // 我喜欢这个
+                "doubleCtrlHotKey": true,
+              },
+              /* 外观 */
+              "appearance": { "theme": "liquid-glass" },
+            }
+            """));
+
+        using var store = new AppSettingsStore(path);
+        AppSettings loaded = store.Load();
+        Assert.Equal("liquid-glass", loaded.ThemeId);
+
+        store.Save(loaded with
+        {
+            HotKeyPreset = "Ctrl+Space",
+            FavoriteFolders = [@"D:\工作", @"C:\Projects"],
+            PluginTriggerOverrides = new Dictionary<string, string> { ["gh-search"] = "g" }
+        });
+
+        string text = File.ReadAllText(path);
+        Assert.Contains("// 我自己的说明，不要删", text, StringComparison.Ordinal);
+        Assert.Contains("\"hotKey\": \"Ctrl+Space\", // 我喜欢这个", text, StringComparison.Ordinal);
+        Assert.Contains("/* 外观 */", text, StringComparison.Ordinal);
+        Assert.Contains("\"appearance\": { \"theme\": \"liquid-glass\" }", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"launchAtStartup\"", text, StringComparison.Ordinal); // unchanged defaults are not injected
+        Assert.DoesNotContain("\n\n\n", text.Replace("\r", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+
+        AppSettings reloaded = store.Load();
+        Assert.Equal("Ctrl+Space", reloaded.HotKeyPreset);
+        Assert.Equal([@"D:\工作", @"C:\Projects"], reloaded.FavoriteFolders);
+        Assert.Equal("g", reloaded.PluginTriggerOverrides["gh-search"]);
+        Assert.Equal("liquid-glass", reloaded.ThemeId);
+
+        DateTime stamp = File.GetLastWriteTimeUtc(path);
+        string before = File.ReadAllText(path);
+        store.Save(reloaded);
+        Assert.Equal(before, File.ReadAllText(path));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
+    public void Store_FieldsWithWrongTypesFallBackIndividually()
+    {
+        Assert.True(AppSettingsStore.TryParse("""
+            { "general": { "hotKey": 42, "doubleCtrlHotKey": false }, "appearance": { "colorMode": "dark" } }
+            """, out AppSettings s, out string? error));
+        Assert.Null(error);
+        Assert.Equal(new AppSettings().HotKeyPreset, s.HotKeyPreset);
+        Assert.False(s.EnableDoubleCtrlHotKey);
+        Assert.Equal(ThemeColorMode.Dark, s.ColorMode);
+    }
+
+    [Fact]
+    public void Store_SortingRoundTripsAsReadableStrings_AndInsertsMissingSection()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, Crlf("""
+            {
+              "general": { "hotKey": "Alt+Space" },
+            }
+            """));
+
+        using var store = new AppSettingsStore(path);
+        AppSettings loaded = store.Load();
+        Assert.Empty(loaded.Sorting.CategoryPriority);
+        Assert.Equal(SortingSettings.DefaultGlobalRules, loaded.Sorting.GlobalRules);
+
+        store.Save(loaded with
+        {
+            Sorting = new SortingSettings
+            {
+                CategoryPriority = [ResultCategory.Application, ResultCategory.Folder],
+                GlobalRules = [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)]
+            }
+        });
+
+        JsonNode sorting = ParseJsonc(File.ReadAllText(path))!["sorting"]!;
+        Assert.Equal(["Application", "Folder"], sorting["categoryPriority"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Equal(["UsageFrequency:desc", "Name:asc"], sorting["globalRules"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        AppSettings reloaded = store.Load();
+        Assert.Equal([ResultCategory.Application, ResultCategory.Folder], reloaded.Sorting.CategoryPriority);
+        Assert.Equal(
+            [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)],
+            reloaded.Sorting.GlobalRules);
+    }
+
+    [Fact]
+    public void Store_SortingParsingIsLenient()
+    {
+        Assert.True(AppSettingsStore.TryParse("""
+            {
+              "sorting": {
+                "categoryPriority": ["image", "Nope", 3, "Folder"],
+                "globalRules": ["modifiedtime:ASC", "SmartScore:asc", "Bogus", "Name:sideways", "PathDepth"]
+              }
+            }
+            """, out AppSettings s, out string? error));
+        Assert.Null(error);
+        Assert.Equal([ResultCategory.Image, ResultCategory.Folder], s.Sorting.CategoryPriority);
+        Assert.Equal(
+            [
+                new SortRule(SortCriterion.ModifiedTime, SortDirection.Ascending),
+                new SortRule(SortCriterion.SmartScore, SortDirection.Descending), // fixed direction ignores ":asc"
+                new SortRule(SortCriterion.Name, SortDirection.Ascending), // unknown suffix keeps the default
+                new SortRule(SortCriterion.PathDepth, SortDirection.Ascending)
+            ],
+            s.Sorting.GlobalRules);
+    }
+
+    [Fact]
+    public void Store_MigratesLegacySettingsJsonOnce()
+    {
+        string legacy = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(legacy, """
+            { "themeId": "liquid-glass", "colorMode": "Light", "hotKeyPreset": "Ctrl+Space", "enableDoubleCtrlHotKey": false, "favoriteFolders": ["D:\\Work"] }
+            """);
+        string path = Path.Combine(_dir, "settings.jsonc");
+
+        using var store = new AppSettingsStore(path, legacy);
+        AppSettings migrated = store.Load();
+
+        Assert.Equal("liquid-glass", migrated.ThemeId);
+        Assert.Equal(ThemeColorMode.Light, migrated.ColorMode);
+        Assert.Equal("Ctrl+Space", migrated.HotKeyPreset);
+        Assert.False(migrated.EnableDoubleCtrlHotKey);
+        Assert.Equal([@"D:\Work"], migrated.FavoriteFolders);
+        Assert.False(File.Exists(legacy));
+        Assert.True(File.Exists(legacy + ".bak"));
+        Assert.Contains("\"hotKey\": \"Ctrl+Space\"", File.ReadAllText(path), StringComparison.Ordinal);
+
+        // A legacy file reappearing later must not override the jsonc.
+        File.WriteAllText(legacy, """{ "hotKeyPreset": "Alt+F" }""");
+        Assert.Equal("Ctrl+Space", new AppSettingsStore(path, legacy).Load().HotKeyPreset);
+    }
+
+    [Fact]
+    public void Store_CorruptFileIsKeptOnLoad_AndBackedUpBeforeSaveRewritesIt()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, "{ \"general\": { \"hotKey\": ");
+
+        using var store = new AppSettingsStore(path);
+        AppSettings fallback = store.Load();
+        Assert.NotNull(store.LastLoadError);
+        Assert.Equal(new AppSettings().HotKeyPreset, fallback.HotKeyPreset);
+        Assert.Equal("{ \"general\": { \"hotKey\": ", File.ReadAllText(path)); // user's half-typed edit is not clobbered by Load
+
+        store.Save(fallback with { ThemeId = "liquid-glass" });
+        string backup = Assert.Single(Directory.GetFiles(_dir, "settings.jsonc.corrupt-*.bak"));
+        Assert.Equal("{ \"general\": { \"hotKey\": ", File.ReadAllText(backup));
+        Assert.Equal("liquid-glass", store.Load().ThemeId);
+        Assert.Null(store.LastLoadError);
+    }
+
+    [Fact]
+    public async Task Store_HotReloadsExternalEdits_IgnoresOwnWrites_AndReportsSyntaxErrors()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        using var store = new AppSettingsStore(path);
+        AppSettings initial = store.Load();
+
+        var changed = new List<AppSettings>();
+        var failed = new List<string>();
+        var changedSignal = new SemaphoreSlim(0);
+        var failedSignal = new SemaphoreSlim(0);
+        store.ExternallyChanged += s => { lock (changed) changed.Add(s); changedSignal.Release(); };
+        store.ExternalChangeFailed += e => { lock (failed) failed.Add(e); failedSignal.Release(); };
+        store.StartWatching();
+
+        // Our own save must not echo back as an external change.
+        store.Save(initial with { ThemeId = "liquid-glass" });
+        Assert.False(await changedSignal.WaitAsync(TimeSpan.FromMilliseconds(800)));
+
+        // External editor (non-atomic write, like Notepad).
+        string text = File.ReadAllText(path);
+        File.WriteAllText(path, text.Replace("\"hotKey\": \"Alt+Space\"", "\"hotKey\": \"Ctrl+Shift+Space\"", StringComparison.Ordinal));
+        Assert.True(await changedSignal.WaitAsync(TimeSpan.FromSeconds(5)), "external edit was not picked up");
+        AppSettings latest;
+        lock (changed) latest = changed[^1];
+        Assert.Equal("Ctrl+Shift+Space", latest.HotKeyPreset);
+        Assert.Equal("liquid-glass", latest.ThemeId);
+
+        File.WriteAllText(path, "{ oops");
+        Assert.True(await failedSignal.WaitAsync(TimeSpan.FromSeconds(5)), "syntax error was not reported");
+        lock (failed) Assert.Contains("语法错误", failed[^1], StringComparison.Ordinal);
+    }
+}

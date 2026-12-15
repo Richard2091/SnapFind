@@ -1,3 +1,4 @@
+using SnapFind.Plugins.Apps;
 using SnapFind.Plugins.Calc;
 using SnapFind.Plugins.SystemCommands;
 using SnapFind.PluginSdk;
@@ -28,6 +29,47 @@ public sealed class BuiltInPluginsTests
         var calc = new CalcPlugin();
         IReadOnlyList<SearchResultItem> items = await calc.QueryAsync(new SearchQuery(query, query));
         Assert.Empty(items);
+    }
+
+    [Theory]
+    [InlineData("weixin")]
+    [InlineData("wx")]
+    [InlineData("微信")]
+    public async Task AppsPlugin_MatchesChineseAppNameByPinyin(string query)
+    {
+        var apps = new AppsPlugin();
+        apps.SetAppsForTesting(
+        [
+            ("微信", @"C:\Start Menu\微信\微信.lnk"),
+            ("企业微信", @"C:\Start Menu\企业微信.lnk"),
+            ("Visual Studio Code", @"C:\Start Menu\Visual Studio Code.lnk"),
+        ]);
+
+        IReadOnlyList<SearchResultItem> items = await apps.QueryAsync(new SearchQuery(query, query));
+
+        Assert.Equal(2, items.Count);
+        Assert.Equal("微信", items[0].Title);
+        Assert.Equal("企业微信", items[1].Title);
+    }
+
+    [Fact]
+    public async Task AppsPlugin_PinyinDoesNotOutrankLiteralPrefix()
+    {
+        var apps = new AppsPlugin();
+        apps.SetAppsForTesting(
+        [
+            ("网易云音乐", @"C:\Start Menu\网易云音乐.lnk"),
+            ("WPS Office", @"C:\Start Menu\WPS Office.lnk"),
+        ]);
+
+        IReadOnlyList<SearchResultItem> items = await apps.QueryAsync(new SearchQuery("wps", "wps"));
+
+        Assert.Single(items);
+        Assert.Equal("WPS Office", items[0].Title);
+
+        items = await apps.QueryAsync(new SearchQuery("w", "w"));
+        Assert.Equal("WPS Office", items[0].Title);
+        Assert.Equal("网易云音乐", items[1].Title);
     }
 
     [Fact]

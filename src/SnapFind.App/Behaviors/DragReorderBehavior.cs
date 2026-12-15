@@ -5,7 +5,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace SnapFind.App.Views;
+namespace SnapFind.App.Behaviors;
 
 public sealed class ItemMovedEventArgs : RoutedEventArgs
 {

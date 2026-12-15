@@ -4,5 +4,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\SnapFind.PluginSdk\SnapFind.PluginSdk.csproj" />
+    <!-- Shared pinyin table/matcher (no UI or NTFS side effects at load time). -->
+    <ProjectReference Include="..\..\SnapFind.Engine\SnapFind.Engine.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SnapFind.Core.Tests" />
   </ItemGroup>
 </Project>
