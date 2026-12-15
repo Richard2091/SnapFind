@@ -1,10 +1,18 @@
+using SnapFind.Engine.Pinyin;
 using SnapFind.PluginSdk;
 
 namespace SnapFind.Plugins.Apps;
 
 public sealed class AppsPlugin : ISnapFindPlugin
 {
-    private readonly record struct AppEntry(string Name, string FullPath, string Acronym);
+    private const double PinyinPrefixScore = 800;
+    private const double PinyinContainsScore = 480;
+
+    private readonly record struct AppEntry(string Name, string FullPath, string Acronym, PinyinNameMatcher? Pinyin)
+    {
+        public static AppEntry Create(string name, string fullPath) =>
+            new(name, fullPath, BuildAcronym(name), PinyinNameMatcher.TryCreate(name));
+    }
 
     private volatile IReadOnlyList<AppEntry> _apps = [];
 
@@ -52,7 +60,7 @@ public sealed class AppsPlugin : ISnapFindPlugin
 
                         if (seenNames.Add(name))
                         {
-                            discovered.Add(new AppEntry(name, file, BuildAcronym(name)));
+                            discovered.Add(AppEntry.Create(name, file));
                         }
                     }
                 }
@@ -98,6 +106,17 @@ public sealed class AppsPlugin : ISnapFindPlugin
                 score = 520;
             }
 
+            // Pinyin: "weixin" / "wx" / "wxin" -> 微信.
+            if (score < PinyinPrefixScore && app.Pinyin is { } pinyin)
+            {
+                score = pinyin.Match(q) switch
+                {
+                    PinyinMatchKind.Prefix => PinyinPrefixScore,
+                    PinyinMatchKind.Contains => Math.Max(score, PinyinContainsScore),
+                    _ => score,
+                };
+            }
+
             if (score > 0)
             {
                 hits.Add(new SearchResultItem(
@@ -125,6 +144,10 @@ public sealed class AppsPlugin : ISnapFindPlugin
         => Task.CompletedTask;
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Test seam: replaces Start Menu discovery with an explicit (name, path) list.</summary>
+    internal void SetAppsForTesting(IEnumerable<(string Name, string FullPath)> apps) =>
+        _apps = [.. apps.Select(static a => AppEntry.Create(a.Name, a.FullPath))];
 
     private static string BuildAcronym(string name)
     {

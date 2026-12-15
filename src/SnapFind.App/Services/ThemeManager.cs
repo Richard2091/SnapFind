@@ -159,7 +159,8 @@ public sealed class ThemeManager : IDisposable
         dict["SfIconTileBgBrush"] = CreateFrozenBrush(isDark ? "#12FFFFFF" : "#0C0F172A");
         dict["SfKbdBgBrush"] = CreateFrozenBrush(isDark ? "#15FFFFFF" : "#0B0F172A");
         dict["SfKbdBorderBrush"] = CreateFrozenBrush(isDark ? "#26FFFFFF" : "#1C0F172A");
-        dict["SfShadowColor"] = (Color)ColorConverter.ConvertFromString(isDark ? "#D0000000" : "#3A0F172A");
+        // Alpha = peak intensity of the soft key shadow (SoftShadowDecorator); it fades to 0 with distance.
+        dict["SfShadowColor"] = (Color)ColorConverter.ConvertFromString(isDark ? "#6B000000" : "#2E0F172A");
         dict["SfSuccessBrush"] = CreateFrozenBrush(isDark ? "#34D399" : "#059669");
         dict["SfDangerBrush"] = CreateFrozenBrush(isDark ? "#F87171" : "#DC2626");
         dict["SfSpecularSheenBrush"] = CreateSpecularSheenBrush(isDark);

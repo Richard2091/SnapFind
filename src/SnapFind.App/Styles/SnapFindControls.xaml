@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:motion="clr-namespace:SnapFind.App.Motion">
+                    xmlns:motion="clr-namespace:SnapFind.App.Motion"
+                    xmlns:views="clr-namespace:SnapFind.App.Views">
 
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
@@ -38,10 +39,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
                     <Grid Margin="1,2">
-                        <Border Background="{DynamicResource SfScrollThumbBrush}" CornerRadius="3" />
+                        <Border x:Name="ThumbTrack" Background="{DynamicResource SfScrollThumbBrush}" CornerRadius="2.5" />
                         <Border x:Name="HoverLayer"
                                 Background="{DynamicResource SfScrollThumbHoverBrush}"
-                                CornerRadius="3"
+                                CornerRadius="2.5"
                                 Opacity="0" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -107,25 +108,23 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border x:Name="MenuSurface"
-                            Margin="8"
-                            CornerRadius="10"
-                            Background="{DynamicResource SfMenuBgBrush}"
-                            BorderBrush="{DynamicResource SfWindowBorderBrush}"
-                            BorderThickness="1"
-                            Padding="5">
-                        <Border.RenderTransform>
+                    <views:SoftShadowDecorator x:Name="MenuSurface"
+                                               Padding="16,12,16,20"
+                                               CornerRadius="10"
+                                               BlurRadius="16"
+                                               OffsetY="4"
+                                               ShadowColor="{DynamicResource SfShadowColor}">
+                        <views:SoftShadowDecorator.RenderTransform>
                             <TranslateTransform x:Name="MenuShift" />
-                        </Border.RenderTransform>
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="18"
-                                              ShadowDepth="5"
-                                              Direction="270"
-                                              Opacity="0.35"
-                                              Color="{DynamicResource SfShadowColor}" />
-                        </Border.Effect>
-                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
-                    </Border>
+                        </views:SoftShadowDecorator.RenderTransform>
+                        <Border CornerRadius="10"
+                                Background="{DynamicResource SfMenuBgBrush}"
+                                BorderBrush="{DynamicResource SfWindowBorderBrush}"
+                                BorderThickness="1"
+                                Padding="5">
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </views:SoftShadowDecorator>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsOpen" Value="True">
                             <Trigger.EnterActions>
@@ -199,30 +198,30 @@
                         <Popup x:Name="PART_Popup"
                                AllowsTransparency="True"
                                Focusable="False"
-                               HorizontalOffset="-2"
+                               HorizontalOffset="-10"
+                               VerticalOffset="-4"
                                IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
                                Placement="Right"
                                PopupAnimation="None">
-                            <Border x:Name="SubSurface"
-                                    Margin="8"
-                                    MinWidth="156"
-                                    CornerRadius="10"
-                                    Background="{DynamicResource SfMenuBgBrush}"
-                                    BorderBrush="{DynamicResource SfWindowBorderBrush}"
-                                    BorderThickness="1"
-                                    Padding="5">
-                                <Border.RenderTransform>
+                            <!-- Offsets compensate the shadow padding so the submenu card keeps its old position. -->
+                            <views:SoftShadowDecorator x:Name="SubSurface"
+                                                       Padding="16,12,16,20"
+                                                       CornerRadius="10"
+                                                       BlurRadius="16"
+                                                       OffsetY="4"
+                                                       ShadowColor="{DynamicResource SfShadowColor}">
+                                <views:SoftShadowDecorator.RenderTransform>
                                     <TranslateTransform x:Name="SubShift" />
-                                </Border.RenderTransform>
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="16"
-                                                      ShadowDepth="4"
-                                                      Direction="270"
-                                                      Opacity="0.32"
-                                                      Color="{DynamicResource SfShadowColor}" />
-                                </Border.Effect>
-                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
-                            </Border>
+                                </views:SoftShadowDecorator.RenderTransform>
+                                <Border MinWidth="156"
+                                        CornerRadius="10"
+                                        Background="{DynamicResource SfMenuBgBrush}"
+                                        BorderBrush="{DynamicResource SfWindowBorderBrush}"
+                                        BorderThickness="1"
+                                        Padding="5">
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                </Border>
+                            </views:SoftShadowDecorator>
                         </Popup>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -465,7 +464,33 @@
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <!-- ═══ Ghost Icon Button (header gear, row actions) ═══ -->
+    <!-- Chromeless TextBox: bypasses the WPF-UI implicit TextBox template (border, accent underline)
+         so a host Border can provide the field frame with icons and controls inside it. -->
+    <Style x:Key="SfBareTextBoxStyle" TargetType="TextBox">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="None" />
+        <Setter Property="AllowDrop" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      Padding="{TemplateBinding Padding}"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Ghost Icon Button (Header gear, etc.) -->
     <Style x:Key="SfGhostIconButtonStyle" TargetType="Button">
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="Width" Value="28" />

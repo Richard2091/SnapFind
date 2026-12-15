@@ -11,6 +11,7 @@ using SnapFind.App.Services;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Platform.Win32;
@@ -29,6 +30,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     private readonly string _pipeName;
     private readonly Func<IReadOnlyList<string>>? _getDegradationLogs;
     private readonly Func<IReadOnlyList<string>>? _getFavoriteFolders;
+    private readonly Func<IReadOnlyList<string>>? _getPluginDiagnostics;
 
     private CancellationTokenSource? _searchCts;
     private string _queryText = string.Empty;
@@ -55,7 +57,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         SnapFindIpcClient ipcClient,
         string pipeName,
         Func<IReadOnlyList<string>>? getDegradationLogs = null,
-        Func<IReadOnlyList<string>>? getFavoriteFolders = null)
+        Func<IReadOnlyList<string>>? getFavoriteFolders = null,
+        Func<IReadOnlyList<string>>? getPluginDiagnostics = null)
     {
         _dispatcher = dispatcher;
         _orchestrator = orchestrator;
@@ -66,6 +69,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         _pipeName = pipeName;
         _getDegradationLogs = getDegradationLogs;
         _getFavoriteFolders = getFavoriteFolders;
+        _getPluginDiagnostics = getPluginDiagnostics;
 
         _ipcClient.ConnectionStateChanged += OnIpcStateChanged;
         _ipcClient.IndexProgressReceived += OnIndexProgress;
@@ -242,6 +246,12 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         ServiceLaunchResult result = StandaloneServiceLauncher.LaunchStandalone(_pipeName, requestElevation: true);
         NotifyServiceLaunchResult(result);
+    }
+
+    public void ShowTransientStatus(string message)
+    {
+        StatusBannerText = message;
+        ShowStatusBanner = true;
     }
 
     public void MoveSelection(int delta)
@@ -443,6 +453,29 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         {
             Clipboard.SetText(item.Title);
             RequestHide?.Invoke();
+            return;
+        }
+
+        // Third-party plugin results run their own action (script exec, DLL ExecuteAsync) and are never
+        // recorded in Frecency: their keys are not launchable paths outside the owning plugin.
+        if (item.Source is { DelegatesExecution: true, OwnerPlugin: { } owner, PluginPayload: { } payload })
+        {
+            if (owner is IPluginActionProbe probe && !probe.CanExecute(payload))
+            {
+                return; // Informational hint row: keep the launcher open.
+            }
+
+            try
+            {
+                await owner.ExecuteAsync(payload, null).ConfigureAwait(true);
+                RequestHide?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                StatusBannerText = $"插件 {owner.Metadata.Name} 执行失败：{ex.Message}";
+                ShowStatusBanner = true;
+            }
+
             return;
         }
 
@@ -668,7 +701,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         sb.AppendLine("SnapFind Diagnostic Report (M1)");
         sb.AppendLine("-------------------------------");
         sb.AppendLine(CultureInfo.InvariantCulture, $"OS Build     : {Environment.OSVersion.Version}");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"IPC State    : {_ipcClient.ConnectionState}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"IPC State    : {_ipcClient.ConnectionState} (pipe: {_ipcClient.ActivePipeName ?? "-"})");
         sb.AppendLine(CultureInfo.InvariantCulture, $"HotKey       : {HotKeyHint}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Frecency Hot : {_frecency.Count} entries");
 
@@ -701,6 +734,15 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             foreach (string log in logs)
             {
                 sb.AppendLine(CultureInfo.InvariantCulture, $"  {log}");
+            }
+        }
+
+        if (_getPluginDiagnostics is not null)
+        {
+            sb.AppendLine("Config & Plugins:");
+            foreach (string line in _getPluginDiagnostics())
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  {line}");
             }
         }
 
