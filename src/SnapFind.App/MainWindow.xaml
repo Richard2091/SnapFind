@@ -8,7 +8,7 @@
         Width="764"
         SizeToContent="Height"
         MinHeight="132"
-        MaxHeight="584"
+        MaxHeight="628"
         WindowStyle="None"
         ResizeMode="NoResize"
         AllowsTransparency="True"
@@ -79,125 +79,163 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <!-- Specular Top Highlight -->
                 <Rectangle Grid.Row="0"
-                           Grid.RowSpan="2"
                            Height="1"
                            VerticalAlignment="Top"
                            Margin="16,0"
                            Fill="{DynamicResource SfSpecularSheenBrush}"
                            IsHitTestVisible="False" />
 
-                <!-- Row 0: Non-blocking Service / Indexing Status Strip -->
+                <!-- Row 0: Header (draggable padding) = full-width search field + status notice below it -->
                 <Border Grid.Row="0"
-                        Visibility="{Binding ShowStatusBanner, Converter={StaticResource BoolToVis}}"
-                        Background="{DynamicResource SfWarningBgBrush}"
-                        BorderBrush="{DynamicResource SfWarningBorderBrush}"
-                        BorderThickness="0,0,0,1"
-                        CornerRadius="13,13,0,0"
-                        Padding="18,7">
-                    <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Right"
-                                Content="启用文件索引"
-                                Visibility="{Binding CanRetryElevation, Converter={StaticResource BoolToVis}}"
-                                Click="OnRetryElevationClick"
-                                Style="{StaticResource SfAccentButtonStyle}"
-                                Padding="10,3"
-                                Margin="10,0,0,0"
-                                FontSize="11" />
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="6" Height="6" Fill="#F59E0B" Margin="0,0,9,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding StatusBannerText}"
-                                       FontSize="11.5"
-                                       Foreground="{DynamicResource SfTextPrimaryBrush}"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </DockPanel>
+                        Background="Transparent"
+                        Padding="10"
+                        MouseLeftButtonDown="OnHeaderMouseDown">
+                    <StackPanel>
+                        <Grid>
+                            <!-- Search Field Frame: icon, input, latency and settings all live inside -->
+                            <Border x:Name="SearchField"
+                                    Height="46"
+                                    CornerRadius="9"
+                                    Background="{DynamicResource SfInputBgBrush}"
+                                    BorderBrush="{DynamicResource SfInputBorderBrush}"
+                                    BorderThickness="1">
+                                <!-- Alignment grid shared with the notice and result rows:
+                                     outer edge 10, icon centerline 36, text left edge 64, right content edge W-22.
+                                     Icon column = 50 (inside the 1px border) so the icon centers on x=36. -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Search Magnifier Icon -->
+                                    <Path Grid.Column="0"
+                                          Width="18"
+                                          Height="18"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          Stretch="Uniform"
+                                          Stroke="{DynamicResource SfAccentBrush}"
+                                          StrokeThickness="2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Data="M 7.5,1.5 A 6,6 0 1 0 7.5,13.5 A 6,6 0 1 0 7.5,1.5 Z M 12.0,12.0 L 16.5,16.5" />
+
+                                    <!-- Search Input with Placeholder Overlay -->
+                                    <!-- TextBox renders glyphs 2px inside its edge; placeholder gets the same 2px so both land on x=64 -->
+                                    <Grid Grid.Column="1" Margin="1,0,0,0">
+                                        <TextBlock Text="搜索文件、文件夹、应用，或输入 f: / file: / =计算 / &gt;命令"
+                                                   FontSize="15.5"
+                                                   Foreground="{DynamicResource SfTextMutedBrush}"
+                                                   IsHitTestVisible="False"
+                                                   VerticalAlignment="Center"
+                                                   Margin="2,0,0,0"
+                                                   TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+
+                                        <TextBox x:Name="SearchBox"
+                                                 Style="{StaticResource SfBareTextBoxStyle}"
+                                                 Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
+                                                 Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                                 CaretBrush="{DynamicResource SfAccentBrush}"
+                                                 SelectionBrush="{DynamicResource SfSelectionBrush}"
+                                                 FontSize="17"
+                                                 VerticalContentAlignment="Center"
+                                                 PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
+                                    </Grid>
+
+                                    <!-- Latency Pill + Quick Settings Gear (inside the field) -->
+                                    <StackPanel Grid.Column="2"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center"
+                                                Margin="8,0,5,0">
+                                        <Border Visibility="{Binding HasLatencyText, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource SfKbdBgBrush}"
+                                                BorderBrush="{DynamicResource SfKbdBorderBrush}"
+                                                BorderThickness="1"
+                                                behaviors:PillShape.IsEnabled="True"
+                                                Padding="8,2"
+                                                Margin="0,0,4,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding LatencyText}"
+                                                       FontSize="10.5"
+                                                       Foreground="{DynamicResource SfTextSecondaryBrush}" />
+                                        </Border>
+                                        <Button Style="{StaticResource SfGhostIconButtonStyle}"
+                                                Click="OnOpenSettingsClick"
+                                                ToolTip="偏好设置 (&gt;settings)">
+                                            <ui:SymbolIcon Symbol="Settings20" FontSize="15" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- Non-blocking Service / Indexing Status Notice (below the search field) -->
+                        <Border Visibility="{Binding ShowStatusBanner, Converter={StaticResource BoolToVis}}"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource SfWarningBgBrush}"
+                                BorderBrush="{DynamicResource SfWarningBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="9"
+                                Padding="0,6,11,6">
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right"
+                                        Content="启用文件索引"
+                                        Visibility="{Binding CanRetryElevation, Converter={StaticResource BoolToVis}}"
+                                        Click="OnRetryElevationClick"
+                                        Style="{StaticResource SfAccentButtonStyle}"
+                                        Padding="10,3"
+                                        Margin="10,0,0,0"
+                                        FontSize="11" />
+                                <!-- Same 50px icon column as the search field: tag centered on x=36, text on x=64.
+                                     A text tag (same family as the result "应用" badges) fills the column better than a lone icon. -->
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            CornerRadius="4"
+                                            Padding="6,1.5"
+                                            Background="{DynamicResource SfWarningBorderBrush}"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="提示"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SfWarningTextBrush}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1"
+                                               Margin="3,0,0,0"
+                                               Text="{Binding StatusBannerText}"
+                                               FontSize="11.5"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
                 </Border>
 
-                <!-- Row 1: Primary Search Bar -->
-                <Grid Grid.Row="1"
-                      Height="62"
-                      Margin="18,0,14,0"
-                      MouseLeftButtonDown="OnHeaderMouseDown">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Search Magnifier Icon -->
-                    <Path Grid.Column="0"
-                          Width="18"
-                          Height="18"
-                          Margin="2,0,14,0"
-                          VerticalAlignment="Center"
-                          Stretch="Uniform"
-                          Stroke="{DynamicResource SfAccentBrush}"
-                          StrokeThickness="2"
-                          StrokeStartLineCap="Round"
-                          StrokeEndLineCap="Round"
-                          Data="M 7.5,1.5 A 6,6 0 1 0 7.5,13.5 A 6,6 0 1 0 7.5,1.5 Z M 12.0,12.0 L 16.5,16.5" />
-
-                    <!-- Borderless Search Input with Placeholder Overlay -->
-                    <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="搜索文件、文件夹、应用，或输入 f: / file: / =计算 / &gt;命令"
-                                   FontSize="15.5"
-                                   Foreground="{DynamicResource SfTextMutedBrush}"
-                                   IsHitTestVisible="False"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-
-                        <TextBox x:Name="SearchBox"
-                                 Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Foreground="{DynamicResource SfTextPrimaryBrush}"
-                                 CaretBrush="{DynamicResource SfAccentBrush}"
-                                 SelectionBrush="{DynamicResource SfSelectionBrush}"
-                                 FontSize="17"
-                                 VerticalContentAlignment="Center"
-                                 PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
-                    </Grid>
-
-                    <!-- Latency Pill + Quick Settings Gear -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                        <Border Visibility="{Binding HasLatencyText, Converter={StaticResource BoolToVis}}"
-                                Background="{DynamicResource SfKbdBgBrush}"
-                                BorderBrush="{DynamicResource SfKbdBorderBrush}"
-                                BorderThickness="1"
-                                behaviors:PillShape.IsEnabled="True"
-                                Padding="8,3"
-                                Margin="0,0,6,0"
-                                VerticalAlignment="Center">
-                            <TextBlock Text="{Binding LatencyText}"
-                                       FontSize="10.5"
-                                       Foreground="{DynamicResource SfTextSecondaryBrush}" />
-                        </Border>
-                        <Button Style="{StaticResource SfGhostIconButtonStyle}"
-                                Click="OnOpenSettingsClick"
-                                ToolTip="偏好设置 (&gt;settings)">
-                            <ui:SymbolIcon Symbol="Settings20" FontSize="15" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Row 2: Results Area + Secondary Action Drawer -->
-                <Grid Grid.Row="2" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
+                <!-- Row 1: Results Area + Secondary Action Drawer -->
+                <Grid Grid.Row="1" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="1" />
                         <RowDefinition Height="Auto" />
@@ -217,7 +255,8 @@
                              ItemContainerStyle="{StaticResource LauncherItemContainerStyle}"
                              Background="Transparent"
                              BorderThickness="0"
-                             Padding="8,8"
+                             Padding="0"
+                             Margin="10,9"
                              MaxHeight="388"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              VirtualizingPanel.IsVirtualizing="True"
@@ -227,9 +266,10 @@
                              PreviewKeyDown="OnResultsPreviewKeyDown">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="4,0,0,0">
+                                <!-- Row starts at x=10, content at 20: tile 32 centers on x=36, text begins at x=64 -->
+                                <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="42" />
+                                        <ColumnDefinition Width="44" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
@@ -271,7 +311,7 @@
                                     </Border>
 
                                     <!-- Title + Badge + Path Subtitle -->
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,10,0">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
                                                        views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
@@ -388,14 +428,14 @@
                     </Border>
                 </Grid>
 
-                <!-- Row 3: Refined Keycap Footer -->
-                <Border Grid.Row="3"
+                <!-- Row 2: Refined Keycap Footer -->
+                <Border Grid.Row="2"
                         Height="38"
                         Background="{DynamicResource SfFooterBgBrush}"
                         BorderBrush="{DynamicResource SfDividerBrush}"
                         BorderThickness="0,1,0,0"
                         CornerRadius="0,0,13,13"
-                        Padding="16,0">
+                        Padding="20,0,22,0">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,6,0">
