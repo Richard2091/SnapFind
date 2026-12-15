@@ -471,6 +471,34 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     {
         ToastText = message;
         ShowToast = true;
+
+        // Let the toast retire on its own after it has been read.
+        System.Windows.Threading.Dispatcher? dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+
+        dispatcher.BeginInvoke(() =>
+        {
+            _toastTimer ??= CreateToastTimer(dispatcher);
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        });
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _toastTimer;
+
+    private System.Windows.Threading.DispatcherTimer CreateToastTimer(System.Windows.Threading.Dispatcher dispatcher)
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer(
+            TimeSpan.FromSeconds(3.2),
+            System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) =>
+            {
+                _toastTimer?.Stop();
+                ShowToast = false;
+            },
+            dispatcher);
+        timer.Stop();
+        return timer;
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)

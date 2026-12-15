@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.App.Views;
@@ -87,6 +88,7 @@ public partial class App : Application, IDisposable
 
         _settingsStore = new AppSettingsStore(paths.SettingsFilePath);
         _currentSettings = _settingsStore.Load();
+        MotionTokens.SetUserPreference(_currentSettings.EnableAnimations);
 
         _themeManager = new ThemeManager(Dispatcher);
         _themeManager.Initialize();
@@ -361,6 +363,7 @@ public partial class App : Application, IDisposable
         AppSettings previous = _currentSettings;
         _currentSettings = updated;
         _settingsStore?.Save(updated);
+        MotionTokens.SetUserPreference(updated.EnableAnimations);
 
         _themeManager?.SetTheme(updated.ThemeId, updated.ColorMode);
 

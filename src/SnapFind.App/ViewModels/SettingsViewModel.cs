@@ -41,6 +41,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private int _selectedNavIndex;
     private string _newFavoritePath = string.Empty;
     private string _feedbackMessage = string.Empty;
+    private System.Windows.Threading.DispatcherTimer? _feedbackTimer;
 
     public SettingsViewModel(
         Func<AppSettings> getSettings,
@@ -183,6 +184,19 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool EnableAnimations
+    {
+        get => _getSettings().EnableAnimations;
+        set
+        {
+            if (value != _getSettings().EnableAnimations)
+            {
+                _updateSettings(_getSettings() with { EnableAnimations = value });
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public string NewFavoritePath
     {
         get => _newFavoritePath;
@@ -229,10 +243,35 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(HasFeedback));
             }
+
+            // Toasts dismiss themselves; repeating the same message restarts the countdown.
+            if (!string.IsNullOrEmpty(value))
+            {
+                RestartFeedbackTimer();
+            }
         }
     }
 
     public bool HasFeedback => !string.IsNullOrEmpty(_feedbackMessage);
+
+    private void RestartFeedbackTimer()
+    {
+        if (_feedbackTimer is null)
+        {
+            _feedbackTimer = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromSeconds(3.2),
+                System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) =>
+                {
+                    _feedbackTimer?.Stop();
+                    FeedbackMessage = string.Empty;
+                },
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        }
+
+        _feedbackTimer.Stop();
+        _feedbackTimer.Start();
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -280,6 +319,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(EnableExplorerDirectTyping));
         OnPropertyChanged(nameof(EnableBlankSpaceDoubleClick));
         OnPropertyChanged(nameof(LaunchAtStartup));
+        OnPropertyChanged(nameof(EnableAnimations));
         OnPropertyChanged(nameof(IsServiceConnected));
         OnPropertyChanged(nameof(IsElevatedTaskInstalled));
         OnPropertyChanged(nameof(ServiceStatusSummary));

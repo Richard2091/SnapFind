@@ -15,5 +15,6 @@ public sealed record AppSettings
     public bool EnableExplorerDirectTyping { get; init; } = true;
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
+    public bool EnableAnimations { get; init; } = true;
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
 }

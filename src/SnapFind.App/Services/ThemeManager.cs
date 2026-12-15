@@ -163,8 +163,35 @@ public sealed class ThemeManager : IDisposable
         dict["SfSuccessBrush"] = CreateFrozenBrush(isDark ? "#34D399" : "#059669");
         dict["SfDangerBrush"] = CreateFrozenBrush(isDark ? "#F87171" : "#DC2626");
         dict["SfSpecularSheenBrush"] = CreateSpecularSheenBrush(isDark);
+
+        // Motion / detail polish tokens
+        dict["SfCardHoverBgBrush"] = CreateFrozenBrush(isDark ? "#14FFFFFF" : "#FFFBFCFE");
+        dict["SfCardHoverBorderBrush"] = CreateFrozenBrush(isDark ? "#28FFFFFF" : "#2A0F172A");
+        dict["SfKbdEdgeBrush"] = CreateFrozenVerticalGradient(
+            isDark ? "#30FFFFFF" : "#160F172A",
+            isDark ? "#66000000" : "#380F172A");
+        dict["SfAccentGlowColor"] = WithAlpha((Color)ColorConverter.ConvertFromString(p.Accent), isDark ? (byte)0x66 : (byte)0x40);
         return dict;
     }
+
+    private static LinearGradientBrush CreateFrozenVerticalGradient(string topHex, string bottomHex)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+            GradientStops =
+            [
+                new GradientStop((Color)ColorConverter.ConvertFromString(topHex), 0.0),
+                new GradientStop((Color)ColorConverter.ConvertFromString(topHex), 0.55),
+                new GradientStop((Color)ColorConverter.ConvertFromString(bottomHex), 1.0)
+            ]
+        };
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
 
     private static LinearGradientBrush CreateSpecularSheenBrush(bool isDark)
     {

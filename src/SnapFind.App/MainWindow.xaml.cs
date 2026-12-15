@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Themes;
@@ -213,8 +213,14 @@ public partial class MainWindow : Window, IDisposable
             _vm.QueryText = prefillQuery;
         }
 
-        CenterOnPrimaryUpperThird();
-        Opacity = 0;
+        bool wasVisible = IsVisible;
+        if (!wasVisible)
+        {
+            CenterOnPrimaryUpperThird();
+            SurfaceAnimator.PrepareForShow(LauncherCard);
+            ResultsSizer.SnapToContent();
+        }
+
         Show();
         DwmBackdropHelper.ForceActivateWindow(new WindowInteropHelper(this).Handle);
         Activate();
@@ -228,17 +234,16 @@ public partial class MainWindow : Window, IDisposable
             SearchBox.SelectAll();
         }
 
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        BeginAnimation(OpacityProperty, fade);
+        // Re-entering while the exit animation is still running simply reverses it.
+        SurfaceAnimator.Enter(LauncherCard, fromScale: wasVisible ? 0.99 : 0.97, offsetY: wasVisible ? -2 : -10);
     }
 
     private void HideLauncher()
     {
         _vm.CloseActionMenu();
-        Hide();
+        if (!IsVisible) return;
+
+        SurfaceAnimator.Exit(LauncherCard, Hide);
     }
 
     private void CenterOnPrimaryUpperThird()

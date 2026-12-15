@@ -2,7 +2,9 @@
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:motion="clr-namespace:SnapFind.App.Motion"
                  Title="SnapFind 偏好设置"
+                 UseLayoutRounding="True"
                  Width="880"
                  Height="610"
                  MinWidth="740"
@@ -92,9 +94,11 @@
                                 <Ellipse.Style>
                                     <Style TargetType="Ellipse">
                                         <Setter Property="Fill" Value="#F59E0B" />
+                                        <Setter Property="motion:Pulse.IsActive" Value="True" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsServiceConnected}" Value="True">
                                                 <Setter Property="Fill" Value="{DynamicResource SfSuccessBrush}" />
+                                                <Setter Property="motion:Pulse.IsActive" Value="False" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -167,11 +171,15 @@
                     BorderBrush="{DynamicResource SfDividerBrush}"
                     BorderThickness="0,1,0,0">
                 <Grid>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="30,24,30,56">
+                    <ScrollViewer x:Name="ContentScroller"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Padding="30,24,30,56"
+                                  motion:SmoothScroll.IsEnabled="True">
                         <StackPanel MaxWidth="620" HorizontalAlignment="Stretch">
 
                             <!-- PAGE 0: GENERAL & HOTKEYS -->
-                            <StackPanel Visibility="{Binding IsGeneralPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Visibility="{Binding IsGeneralPage, Converter={StaticResource BoolToVis}}"
+                                        motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="常规与热键" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="配置主搜索框的呼出热键、开机静默驻留以及通用启动习惯"
                                            FontSize="12.5"
@@ -242,7 +250,8 @@
                             </StackPanel>
 
                             <!-- PAGE 1: APPEARANCE & THEMES -->
-                            <StackPanel Visibility="{Binding IsAppearancePage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Visibility="{Binding IsAppearancePage, Converter={StaticResource BoolToVis}}"
+                                        motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="外观与主题" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="每套主题均内置深浅两套独立高对比配色，默认自动跟随 Windows 系统颜色模式"
                                            FontSize="12.5"
@@ -295,6 +304,26 @@
                                     </DockPanel>
                                 </Border>
 
+                                <Border Style="{StaticResource SfSettingsCardStyle}">
+                                    <DockPanel LastChildFill="True">
+                                        <ui:ToggleSwitch DockPanel.Dock="Right"
+                                                         IsChecked="{Binding EnableAnimations}"
+                                                         VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource SfIconTileBgBrush}" Margin="0,0,14,0">
+                                                <ui:SymbolIcon Symbol="Sparkle24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
+                                            </Border>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="界面动效" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                                <TextBlock Text="窗口弹出、高亮滑动与列表渐入；系统关闭动画效果时自动停用"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+
                                 <TextBlock Text="选择视觉主题"
                                            FontSize="13"
                                            FontWeight="SemiBold"
@@ -321,13 +350,22 @@
                                                         <Setter Property="Template">
                                                             <Setter.Value>
                                                                 <ControlTemplate TargetType="Button">
+                                                                    <Grid RenderTransformOrigin="0.5,0.5">
+                                                                        <Grid.RenderTransform>
+                                                                            <ScaleTransform x:Name="PressScale" />
+                                                                        </Grid.RenderTransform>
                                                                     <Border x:Name="Card"
                                                                             CornerRadius="11"
                                                                             Background="{DynamicResource SfCardBgBrush}"
                                                                             BorderBrush="{DynamicResource SfCardBorderBrush}"
-                                                                            BorderThickness="1.5"
-                                                                            Padding="12">
-                                                                        <StackPanel>
+                                                                            BorderThickness="1.5" />
+                                                                    <Border x:Name="HoverLayer"
+                                                                            CornerRadius="10"
+                                                                            Margin="1.5"
+                                                                            Background="{DynamicResource SfHoverBrush}"
+                                                                            Opacity="0"
+                                                                            IsHitTestVisible="False" />
+                                                                        <StackPanel Margin="13.5">
                                                                             <!-- Miniature Mockup Preview -->
                                                                             <Border Height="86"
                                                                                     CornerRadius="8"
@@ -353,7 +391,9 @@
                                                                             </Border>
 
                                                                             <DockPanel>
-                                                                                <Border DockPanel.Dock="Right"
+                                                                                <Border x:Name="CurrentBadge"
+                                                                                        DockPanel.Dock="Right"
+                                                                                        RenderTransformOrigin="0.5,0.5"
                                                                                         Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}"
                                                                                         Background="{DynamicResource SfAccentSoftBgBrush}"
                                                                                         BorderBrush="{DynamicResource SfAccentBorderBrush}"
@@ -361,6 +401,9 @@
                                                                                         CornerRadius="99"
                                                                                         Padding="8,2"
                                                                                         VerticalAlignment="Center">
+                                                                                    <Border.RenderTransform>
+                                                                                        <ScaleTransform x:Name="BadgeScale" />
+                                                                                    </Border.RenderTransform>
                                                                                     <TextBlock Text="当前" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SfAccentBrush}" />
                                                                                 </Border>
                                                                                 <TextBlock Text="{Binding DisplayName}"
@@ -374,14 +417,47 @@
                                                                                        TextTrimming="CharacterEllipsis"
                                                                                        Margin="0,3,0,0" />
                                                                         </StackPanel>
-                                                                    </Border>
+                                                                    </Grid>
                                                                     <ControlTemplate.Triggers>
                                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource SfHoverBrush}" />
+                                                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SfCardHoverBorderBrush}" />
+                                                                            <Trigger.EnterActions>
+                                                                                <BeginStoryboard Storyboard="{StaticResource SfHoverIn}" />
+                                                                            </Trigger.EnterActions>
+                                                                            <Trigger.ExitActions>
+                                                                                <BeginStoryboard Storyboard="{StaticResource SfHoverOut}" />
+                                                                            </Trigger.ExitActions>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsPressed" Value="True">
+                                                                            <Trigger.EnterActions>
+                                                                                <BeginStoryboard>
+                                                                                    <Storyboard>
+                                                                                        <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX"
+                                                                                                         To="0.982" Duration="0:0:0.08" EasingFunction="{StaticResource SfEaseDecelerateMid}" />
+                                                                                        <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY"
+                                                                                                         To="0.982" Duration="0:0:0.08" EasingFunction="{StaticResource SfEaseDecelerateMid}" />
+                                                                                    </Storyboard>
+                                                                                </BeginStoryboard>
+                                                                            </Trigger.EnterActions>
+                                                                            <Trigger.ExitActions>
+                                                                                <BeginStoryboard Storyboard="{StaticResource SfPressOut}" />
+                                                                            </Trigger.ExitActions>
                                                                         </Trigger>
                                                                         <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                                             <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SfAccentBrush}" />
                                                                             <Setter TargetName="Card" Property="Background" Value="{DynamicResource SfSelectedBrush}" />
+                                                                            <DataTrigger.EnterActions>
+                                                                                <BeginStoryboard>
+                                                                                    <Storyboard>
+                                                                                        <DoubleAnimation Storyboard.TargetName="BadgeScale" Storyboard.TargetProperty="ScaleX"
+                                                                                                         From="0.6" To="1" Duration="0:0:0.36" EasingFunction="{StaticResource SfEaseOvershoot}" />
+                                                                                        <DoubleAnimation Storyboard.TargetName="BadgeScale" Storyboard.TargetProperty="ScaleY"
+                                                                                                         From="0.6" To="1" Duration="0:0:0.36" EasingFunction="{StaticResource SfEaseOvershoot}" />
+                                                                                        <DoubleAnimation Storyboard.TargetName="CurrentBadge" Storyboard.TargetProperty="Opacity"
+                                                                                                         From="0" To="1" Duration="0:0:0.2" EasingFunction="{StaticResource SfEaseDecelerateMid}" />
+                                                                                    </Storyboard>
+                                                                                </BeginStoryboard>
+                                                                            </DataTrigger.EnterActions>
                                                                         </DataTrigger>
                                                                     </ControlTemplate.Triggers>
                                                                 </ControlTemplate>
@@ -396,7 +472,8 @@
                             </StackPanel>
 
                             <!-- PAGE 2: FAVORITE FOLDERS -->
-                            <StackPanel Visibility="{Binding IsFavoritesPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Visibility="{Binding IsFavoritesPage, Converter={StaticResource BoolToVis}}"
+                                        motion:Reveal.StaggerChildren="True">
                                 <DockPanel Margin="0,0,0,18">
                                     <ui:Button DockPanel.Dock="Right"
                                                Content="浏览文件夹..."
@@ -485,7 +562,8 @@
                             </StackPanel>
 
                             <!-- PAGE 3: SYSTEM INTEGRATION -->
-                            <StackPanel Visibility="{Binding IsIntegrationPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Visibility="{Binding IsIntegrationPage, Converter={StaticResource BoolToVis}}"
+                                        motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="系统集成" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="在系统打开/保存文件对话框与资源管理器中无缝联动（Listary 交互工作流）"
                                            FontSize="12.5"
@@ -581,7 +659,8 @@
                             </StackPanel>
 
                             <!-- PAGE 4: INDEX & SERVICE -->
-                            <StackPanel Visibility="{Binding IsServicePage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Visibility="{Binding IsServicePage, Converter={StaticResource BoolToVis}}"
+                                        motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="索引与服务" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                 <TextBlock Text="管理底层 NTFS USN 增量索引服务，授权一次计划任务后日常使用将零 UAC 弹窗"
                                            FontSize="12.5"
@@ -595,9 +674,11 @@
                                                 <Ellipse.Style>
                                                     <Style TargetType="Ellipse">
                                                         <Setter Property="Fill" Value="#F59E0B" />
+                                                        <Setter Property="motion:Pulse.IsActive" Value="True" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsServiceConnected}" Value="True">
                                                                 <Setter Property="Fill" Value="{DynamicResource SfSuccessBrush}" />
+                                                                <Setter Property="motion:Pulse.IsActive" Value="False" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -650,7 +731,9 @@
                     <Border VerticalAlignment="Bottom"
                             HorizontalAlignment="Right"
                             Margin="0,0,24,18"
-                            Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}"
+                            Visibility="Collapsed"
+                            motion:Reveal.IsShown="{Binding HasFeedback}"
+                            motion:Reveal.OffsetY="8"
                             Background="{DynamicResource SfToastBgBrush}"
                             BorderBrush="{DynamicResource SfToastBorderBrush}"
                             BorderThickness="1"
