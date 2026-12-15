@@ -648,7 +648,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         sb.AppendLine("SnapFind Diagnostic Report (M1)");
         sb.AppendLine("-------------------------------");
         sb.AppendLine(CultureInfo.InvariantCulture, $"OS Build     : {Environment.OSVersion.Version}");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"IPC State    : {_ipcClient.ConnectionState}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"IPC State    : {_ipcClient.ConnectionState} (pipe: {_ipcClient.ActivePipeName ?? "-"})");
         sb.AppendLine(CultureInfo.InvariantCulture, $"HotKey       : {HotKeyHint}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Frecency Hot : {_frecency.Count} entries");
 

@@ -115,7 +115,11 @@ public partial class App : Application, IDisposable
         string pipeName = useSharedPipe
             ? ElevatedTaskManager.SharedPipeName
             : $"SnapFind.Ipc.v1.{Environment.ProcessId}";
-        _ipcClient = new SnapFindIpcClient(pipeName);
+        // When we fell back to a per-process pipe (shared task pipe not up yet at logon, or the probe timed out),
+        // keep trying the shared pipe too, so a late-starting elevated task service is still picked up.
+        _ipcClient = useSharedPipe
+            ? new SnapFindIpcClient(pipeName)
+            : new SnapFindIpcClient(pipeName, [ElevatedTaskManager.SharedPipeName]);
 
         var pluginContext = new AppPluginContext(paths.DataDirectory);
         var appsPlugin = new AppsPlugin();

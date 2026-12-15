@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using SnapFind.Protocol;
@@ -37,7 +38,7 @@ public sealed class SnapFindIpcClient : IAsyncDisposable
         TimeSpan.FromSeconds(5)
     ];
 
-    private readonly string _pipeName;
+    private readonly string[] _pipeCandidates;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<IpcEnvelope>> _pending = new();
@@ -51,11 +52,31 @@ public sealed class SnapFindIpcClient : IAsyncDisposable
     private int _state;
     private bool _disposed;
 
-    public SnapFindIpcClient(string pipeName = "SnapFind.Ipc.v1")
+    private string? _activePipeName;
+
+    /// <param name="pipeName">Preferred pipe (tried first on every connect attempt).</param>
+    /// <param name="fallbackPipeNames">
+    /// Pipes tried in order when the preferred one is unreachable, e.g. the shared elevated-task pipe when the
+    /// app fell back to a per-process pipe at startup but the shared service came up later.
+    /// </param>
+    public SnapFindIpcClient(string pipeName = "SnapFind.Ipc.v1", IReadOnlyList<string>? fallbackPipeNames = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
-        _pipeName = pipeName;
+
+        List<string> candidates = [pipeName];
+        foreach (string name in fallbackPipeNames ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(name) && !candidates.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                candidates.Add(name);
+            }
+        }
+
+        _pipeCandidates = [.. candidates];
     }
+
+    /// <summary>Pipe name of the current (or most recent) successful connection; null if never connected.</summary>
+    public string? ActivePipeName => Volatile.Read(ref _activePipeName);
 
     public IpcConnectionState ConnectionState => (IpcConnectionState)Volatile.Read(ref _state);
 
@@ -78,22 +99,40 @@ public sealed class SnapFindIpcClient : IAsyncDisposable
             SetState(IpcConnectionState.Connecting);
             await CloseCurrentPipeAsync().ConfigureAwait(false);
 
-            var pipe = new NamedPipeClientStream(
-                serverName: ".",
-                pipeName: _pipeName,
-                direction: PipeDirection.InOut,
-                options: PipeOptions.Asynchronous);
+            int timeoutMs = timeout.HasValue ? (int)Math.Clamp(timeout.Value.TotalMilliseconds, 50, 30_000) : 2_000;
+            NamedPipeClientStream? pipe = null;
+            ExceptionDispatchInfo? lastError = null;
 
-            try
+            foreach (string candidate in _pipeCandidates)
             {
-                int timeoutMs = timeout.HasValue ? (int)Math.Clamp(timeout.Value.TotalMilliseconds, 50, 30_000) : 2_000;
-                await pipe.ConnectAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
+                var attempt = new NamedPipeClientStream(
+                    serverName: ".",
+                    pipeName: candidate,
+                    direction: PipeDirection.InOut,
+                    options: PipeOptions.Asynchronous);
+
+                try
+                {
+                    await attempt.ConnectAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
+                    pipe = attempt;
+                    Volatile.Write(ref _activePipeName, candidate);
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    await attempt.DisposeAsync().ConfigureAwait(false);
+                    lastError = ExceptionDispatchInfo.Capture(ex);
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                }
             }
-            catch
+
+            if (pipe is null)
             {
-                await pipe.DisposeAsync().ConfigureAwait(false);
                 SetState(IpcConnectionState.Disconnected);
-                throw;
+                lastError!.Throw();
             }
 
             _pipe = pipe;

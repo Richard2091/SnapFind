@@ -38,6 +38,42 @@ public sealed class StandalonePipeIntegrationTests
     }
 
     [Fact]
+    public async Task Connect_FallsBackToSharedPipe_WhenPerProcessPipeHasNoServer()
+    {
+        // Simulates the app having chosen a per-process pipe at startup while the shared task service is the one running.
+        string sharedPipe = $"SnapFind.Test.Shared.{Guid.NewGuid():N}";
+        string perProcessPipe = $"SnapFind.Test.PerProcess.{Guid.NewGuid():N}";
+
+        await using var host = new PipeServerHost(sharedPipe, standalone: true, new MockIndexEngine());
+        var firstInstance = host.CreateListeningInstance();
+        using var hostCts = new CancellationTokenSource();
+        Task serverTask = host.RunAsync(firstInstance, hostCts.Token);
+
+        await using var client = new SnapFindIpcClient(perProcessPipe, [sharedPipe]);
+        await client.ConnectAsync(TimeSpan.FromMilliseconds(300));
+
+        Assert.Equal(IpcConnectionState.Connected, client.ConnectionState);
+        Assert.Equal(sharedPipe, client.ActivePipeName);
+        StatusResponse status = await client.GetStatusAsync();
+        Assert.True(status.TotalEntries > 0);
+
+        await hostCts.CancelAsync();
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task Connect_Throws_WhenNoCandidatePipeHasServer()
+    {
+        await using var client = new SnapFindIpcClient(
+            $"SnapFind.Test.None.{Guid.NewGuid():N}",
+            [$"SnapFind.Test.None.{Guid.NewGuid():N}"]);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => client.ConnectAsync(TimeSpan.FromMilliseconds(100)));
+        Assert.Equal(IpcConnectionState.Disconnected, client.ConnectionState);
+        Assert.Null(client.ActivePipeName);
+    }
+
+    [Fact]
     public async Task Search_CancelToken_AbortsInFlightServerQueryPromptly()
     {
         string pipeName = $"SnapFind.Test.{Guid.NewGuid():N}";
