@@ -38,6 +38,7 @@ public partial class App : Application, IDisposable
     private WpfIconCache? _iconCache;
     private SnapFindIpcClient? _ipcClient;
     private AppSettingsStore? _settingsStore;
+    private WindowLayoutStore? _windowLayout;
     private AppSettings _currentSettings = new();
     private SearchOrchestrator? _orchestrator;
     private ExtensionPluginSet? _extensionPlugins;
@@ -87,6 +88,9 @@ public partial class App : Application, IDisposable
 
         var paths = new AppPaths();
         paths.EnsureDirectories();
+
+        _windowLayout = new WindowLayoutStore(paths.WindowLayoutFilePath);
+        _windowLayout.Load();
 
         _settingsStore = new AppSettingsStore(paths.SettingsFilePath, paths.LegacySettingsFilePath);
         _currentSettings = _settingsStore.Load();
@@ -181,7 +185,7 @@ public partial class App : Application, IDisposable
             pluginServices,
             builtInPlugins.Select(p => p.Metadata.Id).ToArray());
 
-        _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset);
+        _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset, _windowLayout);
         _mainWindow.RequestOpenSettings += OpenSettingsWindow;
         _mainWindow.RequestChangeColorMode += mode => UpdateSettings(_currentSettings with { ColorMode = mode });
         _mainWindow.RequestReindexFromTray += () => TriggerReindex();
@@ -219,7 +223,16 @@ public partial class App : Application, IDisposable
             _inputHooks.SetMiniSearchState(hwnd, isVisible);
         };
 
-        _dialogTracker = new FileDialogTracker(_staWorker);
+        _dialogTracker = new FileDialogTracker(_staWorker)
+        {
+            SidebarWidthDip = _windowLayout.Current.QuickSwitch.Width ?? DockLayoutCalculator.DefaultSidebarWidth
+        };
+        _qsSidebar.SidebarWidthChanged += width =>
+        {
+            // The tracker docks with the remembered width, so a dialog that moves or reopens keeps it.
+            _dialogTracker.SidebarWidthDip = width;
+            _windowLayout.Update(l => l with { QuickSwitch = l.QuickSwitch with { Width = _dialogTracker.SidebarWidthDip } });
+        };
         _dialogTracker.ActiveDialogChanged += OnActiveDialogChanged;
         _dialogTracker.DialogBoundsChanged += OnDialogBoundsChanged;
 
@@ -363,7 +376,7 @@ public partial class App : Application, IDisposable
                     report(message);
                 },
                 () => _viewModel is not null ? _viewModel.BuildDiagnosticReportAsync() : Task.FromResult(string.Empty));
-            _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager);
+            _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager, _windowLayout);
         }
 
         _settingsWindow.ShowAndActivate();

@@ -102,6 +102,27 @@ public static unsafe class DwmBackdropHelper
         _ = Win32Native.SetWindowCompositionAttribute(hwnd, ref data);
     }
 
+    /// <summary>
+    /// Work area (taskbar excluded) of the monitor nearest to <paramref name="hwnd"/>, converted to WPF DIPs with
+    /// that window's DPI — the same convention the dock layout uses for <c>Window.Left/Top</c>.
+    /// </summary>
+    public static bool TryGetMonitorWorkAreaDip(nint hwnd, out double left, out double top, out double right, out double bottom)
+    {
+        left = top = right = bottom = 0;
+        if (hwnd == 0) return false;
+
+        nint hMon = Win32Native.MonitorFromWindow(hwnd, Win32Native.MonitorDefaultToNearest);
+        var info = new Win32Native.MonitorInfo { Size = (uint)Marshal.SizeOf<Win32Native.MonitorInfo>() };
+        if (hMon == 0 || !Win32Native.GetMonitorInfoW(hMon, ref info)) return false;
+
+        double scale = GetWindowDpi(hwnd) / 96.0;
+        left = info.Work.Left / scale;
+        top = info.Work.Top / scale;
+        right = info.Work.Right / scale;
+        bottom = info.Work.Bottom / scale;
+        return true;
+    }
+
     public static int GetWindowDpi(nint hwnd)
     {
         if (hwnd == 0) return 96;

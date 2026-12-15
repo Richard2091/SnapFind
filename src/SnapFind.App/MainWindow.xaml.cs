@@ -4,28 +4,47 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
+using SnapFind.App.Behaviors;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
+using SnapFind.Core.Settings;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
 
 namespace SnapFind.App;
 
-public partial class MainWindow : Window, IDisposable
+public partial class MainWindow : Window, IDisposable, IResizeGripHost
 {
+    // Window sizes include the transparent shadow margin (SoftShadowDecorator padding 32 left/right in XAML).
+    private const double DefaultWidth = 764;
+    private const double MinWindowWidth = 620;
+    private const double DefaultResultsHeight = 388;
+    private const double MinResultsHeight = 160;
+
     private readonly LauncherViewModel _vm;
     private readonly ThemeManager _themeManager;
+    private readonly WindowLayoutStore? _layoutStore;
     private readonly GlobalHotKeyHost _hotKeyHost = new();
     private readonly SystemTrayIconHost _trayHost = new();
     private HwndSource? _hwndSource;
     private nint _hwnd;
     private bool _allowClose;
+    private bool _resizing;
+    private double _resizeStartLeft;
+    private double _resizeStartWidth;
+    private double _resizeStartResultsHeight;
+    private double _resizeChromeHeight;
 
-    public MainWindow(LauncherViewModel viewModel, ThemeManager themeManager, string preferredHotKey = "Alt+Space")
+    public MainWindow(
+        LauncherViewModel viewModel,
+        ThemeManager themeManager,
+        string preferredHotKey = "Alt+Space",
+        WindowLayoutStore? layoutStore = null)
     {
         InitializeComponent();
         _vm = viewModel;
         _themeManager = themeManager;
+        _layoutStore = layoutStore;
         PreferredHotKeyPreset = preferredHotKey;
         DataContext = _vm;
 
@@ -61,7 +80,7 @@ public partial class MainWindow : Window, IDisposable
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
         _trayHost.Initialize(_hwnd, $"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
 
-        CenterOnPrimaryUpperThird();
+        PlaceLauncher();
         _vm.RefreshInitialHotItems();
         SearchBox.Focus();
     }
@@ -213,7 +232,7 @@ public partial class MainWindow : Window, IDisposable
             _vm.QueryText = prefillQuery;
         }
 
-        CenterOnPrimaryUpperThird();
+        PlaceLauncher();
         Opacity = 0;
         Show();
         DwmBackdropHelper.ForceActivateWindow(new WindowInteropHelper(this).Handle);
@@ -241,11 +260,109 @@ public partial class MainWindow : Window, IDisposable
         Hide();
     }
 
+    /// <summary>Remembered size and position when still on a connected screen; otherwise centered in the upper third.</summary>
+    private void PlaceLauncher()
+    {
+        LauncherLayout layout = _layoutStore?.Current.Launcher ?? new LauncherLayout();
+        Rect work = CurrentWorkArea();
+        Width = Math.Clamp(layout.Width ?? DefaultWidth, MinWindowWidth, Math.Max(MinWindowWidth, work.Width));
+        ResultsList.MaxHeight = Math.Clamp(
+            layout.ResultsHeight ?? DefaultResultsHeight,
+            MinResultsHeight,
+            Math.Max(MinResultsHeight, work.Height * 0.75));
+
+        if (layout.Left is { } left && layout.Top is { } top && IsReachable(left, top, Width))
+        {
+            Left = left;
+            Top = top;
+            return;
+        }
+
+        CenterOnPrimaryUpperThird();
+    }
+
     private void CenterOnPrimaryUpperThird()
     {
         Rect workArea = SystemParameters.WorkArea;
         Left = workArea.Left + (workArea.Width - Width) / 2.0;
         Top = workArea.Top + Math.Max(72, workArea.Height * 0.20);
+    }
+
+    /// <summary>The search field (also the drag handle) must land on a screen that is still connected.</summary>
+    private static bool IsReachable(double left, double top, double width)
+    {
+        var virtualScreen = new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth,
+            SystemParameters.VirtualScreenHeight);
+        return virtualScreen.Contains(new Point(left + width / 2.0, top + 50));
+    }
+
+    private Rect CurrentWorkArea()
+        => DwmBackdropHelper.TryGetMonitorWorkAreaDip(_hwnd, out double l, out double t, out double r, out double b)
+            ? new Rect(l, t, Math.Max(0, r - l), Math.Max(0, b - t))
+            : SystemParameters.WorkArea;
+
+    private void SaveLayout(bool includePosition)
+    {
+        _layoutStore?.Update(l => l with
+        {
+            Launcher = l.Launcher with
+            {
+                Left = includePosition ? Left : l.Launcher.Left,
+                Top = includePosition ? Top : l.Launcher.Top,
+                Width = Width,
+                ResultsHeight = ResultsList.MaxHeight
+            }
+        });
+    }
+
+    void IResizeGripHost.BeginGripResize(ResizeEdges edges)
+    {
+        _resizing = true;
+        _resizeStartLeft = Left;
+        _resizeStartWidth = ActualWidth;
+        // Start from what is on screen so the edge tracks the cursor even when only a few results are shown.
+        _resizeStartResultsHeight = ResultsList.IsVisible ? ResultsList.ActualHeight : ResultsList.MaxHeight;
+        _resizeChromeHeight = ActualHeight - (ResultsList.IsVisible ? ResultsList.ActualHeight : 0);
+    }
+
+    void IResizeGripHost.UpdateGripResize(ResizeEdges edges, Vector totalDelta)
+    {
+        if (!_resizing) return;
+
+        Rect work = CurrentWorkArea();
+        double maxWidth = Math.Max(MinWindowWidth, work.Width);
+        if (edges.HasFlag(ResizeEdges.Left))
+        {
+            double width = Math.Round(Math.Clamp(_resizeStartWidth - totalDelta.X, MinWindowWidth, maxWidth));
+            Left = _resizeStartLeft + (_resizeStartWidth - width);
+            Width = width;
+        }
+        else if (edges.HasFlag(ResizeEdges.Right))
+        {
+            Width = Math.Round(Math.Clamp(_resizeStartWidth + totalDelta.X, MinWindowWidth, maxWidth));
+        }
+
+        if (edges.HasFlag(ResizeEdges.Bottom) && ResultsList.IsVisible)
+        {
+            // Height = how tall the results list may grow; pin MinHeight while dragging so the edge follows the cursor.
+            double maxResults = Math.Max(MinResultsHeight, work.Bottom - Top - _resizeChromeHeight);
+            double height = Math.Round(Math.Clamp(_resizeStartResultsHeight + totalDelta.Y, MinResultsHeight, maxResults));
+            ResultsList.MinHeight = height;
+            ResultsList.MaxHeight = height;
+        }
+    }
+
+    void IResizeGripHost.EndGripResize(ResizeEdges edges)
+    {
+        if (!_resizing) return;
+
+        _resizing = false;
+        ResultsList.ClearValue(MinHeightProperty);
+        // A position is only pinned once the user has moved the window; until then it stays centered.
+        SaveLayout(includePosition: _layoutStore?.Current.Launcher.Left is not null);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -476,9 +593,25 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is FrameworkElement fe && fe is not System.Windows.Controls.TextBox)
+        if (e.OriginalSource is not FrameworkElement fe || fe is System.Windows.Controls.TextBox)
         {
-            DragMove();
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            // Double-click the header: back to the default size and centered position.
+            _layoutStore?.Update(l => l with { Launcher = new LauncherLayout() });
+            PlaceLauncher();
+            e.Handled = true;
+            return;
+        }
+
+        double left = Left, top = Top;
+        DragMove();
+        if (Math.Abs(Left - left) >= 1 || Math.Abs(Top - top) >= 1)
+        {
+            SaveLayout(includePosition: true);
         }
     }
 

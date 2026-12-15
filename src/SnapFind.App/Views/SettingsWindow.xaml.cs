@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using Microsoft.Win32;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
+using SnapFind.Core.Settings;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
 using Wpf.Ui.Controls;
@@ -16,16 +17,79 @@ public partial class SettingsWindow : FluentWindow
 {
     private readonly SettingsViewModel _vm;
     private readonly ThemeManager _themeManager;
+    private readonly WindowLayoutStore? _layoutStore;
     private nint _hwnd;
     private bool _allowClose;
 
-    public SettingsWindow(SettingsViewModel viewModel, ThemeManager themeManager)
+    public SettingsWindow(SettingsViewModel viewModel, ThemeManager themeManager, WindowLayoutStore? layoutStore = null)
     {
         InitializeComponent();
         _vm = viewModel;
         _themeManager = themeManager;
+        _layoutStore = layoutStore;
         DataContext = _vm;
         _themeManager.ThemeChanged += OnThemeChanged;
+        RestoreLayout();
+    }
+
+    /// <summary>Reopens where the user left it, as long as the title bar still lands on a connected screen.</summary>
+    private void RestoreLayout()
+    {
+        SettingsWindowLayout? layout = _layoutStore?.Current.Settings;
+        if (layout is not { Left: { } left, Top: { } top, Width: { } width, Height: { } height })
+        {
+            return;
+        }
+
+        var virtualScreen = new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth,
+            SystemParameters.VirtualScreenHeight);
+        width = Math.Clamp(width, MinWidth, Math.Max(MinWidth, virtualScreen.Width));
+        height = Math.Clamp(height, MinHeight, Math.Max(MinHeight, virtualScreen.Height));
+        if (!virtualScreen.Contains(new Point(left + width / 2.0, top + 16)))
+        {
+            return;
+        }
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = left;
+        Top = top;
+        Width = width;
+        Height = height;
+        if (layout.Maximized)
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
+    private void SaveLayout()
+    {
+        if (_layoutStore is null || !IsVisible)
+        {
+            return; // hidden: the bounds were already saved when it was hidden
+        }
+
+        // RestoreBounds holds the normal-state rectangle while maximized or minimized.
+        Rect bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        if (bounds.IsEmpty)
+        {
+            return;
+        }
+
+        bool maximized = WindowState == WindowState.Maximized;
+        _layoutStore.Update(l => l with
+        {
+            Settings = new SettingsWindowLayout
+            {
+                Left = bounds.Left,
+                Top = bounds.Top,
+                Width = bounds.Width,
+                Height = bounds.Height,
+                Maximized = maximized
+            }
+        });
     }
 
     public void ForceCloseForExit()
@@ -55,6 +119,7 @@ public partial class SettingsWindow : FluentWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        SaveLayout();
         if (!_allowClose)
         {
             e.Cancel = true;

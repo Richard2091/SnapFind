@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using SnapFind.App.Behaviors;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
@@ -11,13 +12,22 @@ using SnapFind.Platform.Win32.Dialogs;
 
 namespace SnapFind.App.Views;
 
-public partial class QuickSwitchSidebarWindow : Window
+public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 {
+    // Keep the dialog-facing side narrow (inside the dock gap) so the transparent shadow margin never covers
+    // or steals clicks from the dialog.
+    private const double FacingPad = 4;
+    private const double OuterPad = 24;
+
     private readonly QuickSwitchViewModel _vm;
     private readonly ThemeManager _themeManager;
     private QuickSwitchFolderItem? _pressedItem;
     private nint _hwnd;
     private bool _allowClose;
+    private DockLayoutResult? _dock;
+    private double _resizeStartCardWidth;
+    private double _resizeStartLeft;
+    private bool _resizing;
 
     public QuickSwitchSidebarWindow(QuickSwitchViewModel viewModel, ThemeManager themeManager)
     {
@@ -29,6 +39,9 @@ public partial class QuickSwitchSidebarWindow : Window
     }
 
     public nint WindowHwnd => _hwnd;
+
+    /// <summary>Raised after the user finishes dragging the outer edge; the argument is the new card width (DIPs).</summary>
+    public event Action<double>? SidebarWidthChanged;
 
     public void ForceCloseForExit()
     {
@@ -87,15 +100,18 @@ public partial class QuickSwitchSidebarWindow : Window
 
     public void UpdateBounds(FileDialogInfo info)
     {
+        if (_resizing)
+        {
+            return; // the user is dragging the edge; the tracker picks up the new width on the next move
+        }
+
         ApplyDockBounds(info.DockBounds);
     }
 
     private void ApplyDockBounds(DockLayoutResult dock)
     {
-        // The dock rect is the visible card. Keep the dialog-facing side narrow (inside the dock gap)
-        // so the transparent shadow margin never covers or steals clicks from the dialog.
-        const double FacingPad = 4;
-        const double OuterPad = 24;
+        // The dock rect is the visible card; the window adds the transparent shadow margin around it.
+        _dock = dock;
         Thickness pad = dock.DockedOnLeft
             ? new Thickness(OuterPad, 18, FacingPad, 30)
             : new Thickness(FacingPad, 18, OuterPad, 30);
@@ -105,6 +121,56 @@ public partial class QuickSwitchSidebarWindow : Window
         Top = dock.TopDip - pad.Top;
         Width = dock.WidthDip + pad.Left + pad.Right;
         Height = dock.HeightDip + pad.Top + pad.Bottom;
+
+        // Only the edge away from the dialog resizes (width only): height and position follow the dialog.
+        LeftResizeGrip.Visibility = dock.DockedOnLeft ? Visibility.Visible : Visibility.Collapsed;
+        RightResizeGrip.Visibility = dock.DockedOnLeft ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void IResizeGripHost.BeginGripResize(ResizeEdges edges)
+    {
+        if (_dock is not { } dock)
+        {
+            return;
+        }
+
+        _resizing = true;
+        _resizeStartCardWidth = dock.WidthDip;
+        _resizeStartLeft = Left;
+    }
+
+    void IResizeGripHost.UpdateGripResize(ResizeEdges edges, Vector totalDelta)
+    {
+        if (!_resizing || _dock is not { } dock)
+        {
+            return;
+        }
+
+        // Dragging the outer edge outward widens the card; the dialog-facing edge stays put.
+        double travel = dock.DockedOnLeft ? -totalDelta.X : totalDelta.X;
+        double cardWidth = Math.Round(DockLayoutCalculator.ClampSidebarWidth(_resizeStartCardWidth + travel));
+        Thickness pad = ShadowHost.Padding;
+        if (dock.DockedOnLeft)
+        {
+            Left = _resizeStartLeft + (_resizeStartCardWidth - cardWidth);
+        }
+
+        Width = cardWidth + pad.Left + pad.Right;
+        _dock = dock with { LeftDip = Left + pad.Left, WidthDip = cardWidth };
+    }
+
+    void IResizeGripHost.EndGripResize(ResizeEdges edges)
+    {
+        if (!_resizing)
+        {
+            return;
+        }
+
+        _resizing = false;
+        if (_dock is { } dock && Math.Abs(dock.WidthDip - _resizeStartCardWidth) >= 0.5)
+        {
+            SidebarWidthChanged?.Invoke(dock.WidthDip);
+        }
     }
 
     private void OnSearchBoxMouseDown(object sender, MouseButtonEventArgs e)

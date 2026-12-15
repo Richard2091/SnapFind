@@ -35,6 +35,7 @@ public sealed class FileDialogTracker : IDisposable
     private FileDialogInfo? _currentDialog;
     private long _lastLocationTickMs;
     private volatile bool _disposed;
+    private double _sidebarWidthDip = DockLayoutCalculator.DefaultSidebarWidth;
 
     public FileDialogTracker(StaWorkerQueue? _ = null)
     {
@@ -49,6 +50,13 @@ public sealed class FileDialogTracker : IDisposable
                 return _currentDialog;
             }
         }
+    }
+
+    /// <summary>Card width used for docking (user-resizable, remembered); clamped to the allowed range.</summary>
+    public double SidebarWidthDip
+    {
+        get => Volatile.Read(ref _sidebarWidthDip);
+        set => Volatile.Write(ref _sidebarWidthDip, DockLayoutCalculator.ClampSidebarWidth(value));
     }
 
     public event Action<FileDialogInfo?>? ActiveDialogChanged;
@@ -434,7 +442,7 @@ public sealed class FileDialogTracker : IDisposable
         return hasModernShellView || (hasClassicCombo && hasClassicList);
     }
 
-    private static FileDialogInfo? InspectDialogBounds(nint hwnd, bool isElevated)
+    private FileDialogInfo? InspectDialogBounds(nint hwnd, bool isElevated)
     {
         Win32Native.Rect bounds;
         if (Win32Native.DwmGetWindowAttribute(hwnd, Win32Native.DwmwaExtendedFrameBounds, out bounds, Marshal.SizeOf<Win32Native.Rect>()) != 0)
@@ -456,7 +464,8 @@ public sealed class FileDialogTracker : IDisposable
         DockLayoutResult dock = DockLayoutCalculator.ComputeSidebarRect(
             new RectInt(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom),
             new RectInt(monInfo.Work.Left, monInfo.Work.Top, monInfo.Work.Right, monInfo.Work.Bottom),
-            dpi);
+            dpi,
+            SidebarWidthDip);
 
         string title = Win32Native.GetWindowTextTimeout(hwnd, 40);
         nint okBtn = Win32Native.GetDlgItem(hwnd, 1);

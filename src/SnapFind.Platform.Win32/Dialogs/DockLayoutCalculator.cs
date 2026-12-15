@@ -18,13 +18,21 @@ public readonly record struct DockLayoutResult(
 /// </summary>
 public static class DockLayoutCalculator
 {
+    public const double DefaultSidebarWidth = 320.0;
+    public const double MinSidebarWidth = 240.0;
+    public const double MaxSidebarWidth = 560.0;
+
+    public static double ClampSidebarWidth(double widthDip)
+        => double.IsFinite(widthDip) ? Math.Clamp(widthDip, MinSidebarWidth, MaxSidebarWidth) : DefaultSidebarWidth;
+
     public static DockLayoutResult ComputeSidebarRect(
         RectInt dialogBoundsPx,
         RectInt monitorWorkPx,
         int dpi,
-        double sidebarDipWidth = 264.0,
+        double sidebarDipWidth = DefaultSidebarWidth,
         double gapDip = 5.0)
     {
+        sidebarDipWidth = ClampSidebarWidth(sidebarDipWidth);
         double scale = Math.Max(96, dpi) / 96.0;
 
         double dlgLeft = dialogBoundsPx.Left / scale;

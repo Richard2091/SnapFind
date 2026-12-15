@@ -8,7 +8,6 @@
         Width="764"
         SizeToContent="Height"
         MinHeight="132"
-        MaxHeight="628"
         WindowStyle="None"
         ResizeMode="NoResize"
         AllowsTransparency="True"
@@ -467,6 +466,44 @@
                         </StackPanel>
                     </DockPanel>
                 </Border>
+                <!-- Resize handles (chromeless layered window: no OS sizing border). Left/right = width,
+                     bottom = how tall the results list may grow, bottom corners = both. They straddle the
+                     card edge; #01 alpha keeps them hit-testable on the layered window. -->
+                <Border Grid.RowSpan="3"
+                        behaviors:ResizeGrip.Edges="Left"
+                        Width="8"
+                        Margin="-5,16,0,16"
+                        HorizontalAlignment="Left"
+                        Background="#01000000" />
+                <Border Grid.RowSpan="3"
+                        behaviors:ResizeGrip.Edges="Right"
+                        Width="8"
+                        Margin="0,16,-5,16"
+                        HorizontalAlignment="Right"
+                        Background="#01000000" />
+                <Border Grid.RowSpan="3"
+                        behaviors:ResizeGrip.Edges="Bottom"
+                        Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}"
+                        Height="8"
+                        Margin="16,0,16,-5"
+                        VerticalAlignment="Bottom"
+                        Background="#01000000" />
+                <Border Grid.RowSpan="3"
+                        behaviors:ResizeGrip.Edges="Left, Bottom"
+                        Width="16"
+                        Height="16"
+                        Margin="-5,0,0,-5"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Background="#01000000" />
+                <Border Grid.RowSpan="3"
+                        behaviors:ResizeGrip.Edges="Right, Bottom"
+                        Width="16"
+                        Height="16"
+                        Margin="0,0,-5,-5"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Background="#01000000" />
             </Grid>
         </Border>
     </views:SoftShadowDecorator>

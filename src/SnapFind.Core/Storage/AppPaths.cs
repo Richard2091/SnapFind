@@ -7,6 +7,7 @@ public sealed class AppPaths
     public string FrecencyDbPath => Path.Combine(DataDirectory, "frecency.db");
     public string SettingsFilePath => Path.Combine(DataDirectory, "settings.jsonc");
     public string LegacySettingsFilePath => Path.Combine(DataDirectory, "settings.json");
+    public string WindowLayoutFilePath => Path.Combine(DataDirectory, "window-layout.json");
     public string LogsDirectory => Path.Combine(DataDirectory, "logs");
     public string ThemesDirectory => Path.Combine(DataDirectory, "themes");
     public string PluginsDirectory => Path.Combine(DataDirectory, "plugins");

@@ -89,8 +89,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
     private FileDialogKind _dialogKind = FileDialogKind.OpenFile;
     private string _queryText = string.Empty;
     private QuickSwitchFolderItem? _selectedItem;
-    private string _toastText = string.Empty;
-    private bool _showToast;
     private bool _isElevatedWarning;
 
     public QuickSwitchViewModel(
@@ -142,32 +140,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         }
     }
 
-    public string ToastText
-    {
-        get => _toastText;
-        private set
-        {
-            if (_toastText != value)
-            {
-                _toastText = value;
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    public bool ShowToast
-    {
-        get => _showToast;
-        private set
-        {
-            if (_showToast != value)
-            {
-                _showToast = value;
-                OnPropertyChanged();
-            }
-        }
-    }
-
     public bool IsElevatedWarning
     {
         get => _isElevatedWarning;
@@ -190,16 +162,16 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 
     public string SearchPlaceholder => _dialogKind switch
     {
-        FileDialogKind.OpenFile => "搜索文件或目录 (拼音/关键词)...",
-        FileDialogKind.PickFolder => "筛选目标文件夹...",
-        _ => "筛选保存目录..."
+        FileDialogKind.OpenFile => "搜索文件或目录…",
+        FileDialogKind.PickFolder => "筛选目标文件夹…",
+        _ => "筛选保存目录…"
     };
 
     public string FooterHint => _dialogKind switch
     {
-        FileDialogKind.OpenFile => "点击目录跳转 · 点击文件定位并填入",
+        FileDialogKind.OpenFile => "点目录跳转 · 点文件填入",
         FileDialogKind.PickFolder => "点击快速跳转目录",
-        _ => "点击快速跳转 · 保留原文件名"
+        _ => "点击跳转 · 保留原文件名"
     };
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -215,7 +187,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         _queryText = string.Empty;
         OnPropertyChanged(nameof(QueryText));
         IsElevatedWarning = info.IsElevated;
-        ShowToast = false;
 
         List<QuickSwitchFolderItem> immediate = BuildDefaultFolderItems(_cachedOpenFolders);
         ApplyFoldersIfChanged(immediate);
@@ -427,13 +398,11 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
                 ? item.Path
                 : result.TargetDirectory;
             Clipboard.SetText(copyText);
-            ShowTempToast(result.Message);
             return;
         }
 
         string parent = item.IsDir ? item.Path : (Path.GetDirectoryName(item.Path) ?? result.TargetDirectory);
         _ = _frecency.RecordLaunchAsync(item.Path, item.Name, parent, item.IsDir, item.IsDir ? "folder" : "file");
-        ShowTempToast(result.Message);
     }
 
     public async Task JumpToMostRecentExplorerAsync(nint dialogHwnd)
@@ -441,7 +410,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         IReadOnlyList<OpenExplorerFolder> open = await _explorerService.GetOpenExplorerFoldersAsync().ConfigureAwait(true);
         if (open.Count == 0)
         {
-            ShowTempToast("未检测到已打开的资源管理器窗口");
             return;
         }
 
@@ -452,11 +420,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         if (result.Status is DialogJumpStatus.UipiFallbackCopyPath or DialogJumpStatus.TimeoutFallbackCopyPath)
         {
             Clipboard.SetText(result.TargetDirectory);
-            ShowTempToast(result.Message);
-            return;
         }
-
-        ShowTempToast($"已跳转至 {open[0].Name}");
     }
 
     public void MoveSelection(int delta)
@@ -465,12 +429,6 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         int idx = SelectedItem is null ? -1 : Folders.IndexOf(SelectedItem);
         int next = idx < 0 ? 0 : (idx + delta + Folders.Count) % Folders.Count;
         SelectedItem = Folders[next];
-    }
-
-    private void ShowTempToast(string message)
-    {
-        ToastText = message;
-        ShowToast = true;
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
