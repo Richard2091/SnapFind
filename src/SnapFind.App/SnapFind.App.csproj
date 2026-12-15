@@ -10,6 +10,11 @@
     <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Brand mark for the tray, swapped with the Light/Dark appearance. Rebuild via scripts/build-icons.py. -->
+    <EmbeddedResource Include="Assets\SnapFind.ico" LogicalName="SnapFind.Tray.Dark.ico" />
+    <EmbeddedResource Include="Assets\SnapFind.Light.ico" LogicalName="SnapFind.Tray.Light.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\SnapFind.Core\SnapFind.Core.csproj" />
     <ProjectReference Include="..\SnapFind.Platform.Win32\SnapFind.Platform.Win32.csproj" />
     <ProjectReference Include="..\SnapFind.PluginSdk\SnapFind.PluginSdk.csproj" />

@@ -265,3 +265,9 @@
 .vp-doc .sf-nowrap-code td code {
   white-space: nowrap;
 }
+
+/* Brand mark: show the variant matching the site appearance (logo-light.svg / logo-dark.svg). */
+html:not(.dark) .sf-logo-dark,
+html.dark .sf-logo-light {
+  display: none !important;
+}

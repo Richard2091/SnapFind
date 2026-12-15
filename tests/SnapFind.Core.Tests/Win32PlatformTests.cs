@@ -1,3 +1,4 @@
+using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Dialogs;
 using SnapFind.Platform.Win32.Explorer;
 using SnapFind.Platform.Win32.Threading;
@@ -7,6 +8,59 @@ namespace SnapFind.Core.Tests;
 
 public sealed class Win32PlatformTests
 {
+    [Fact]
+    public void TrayIconHost_SetIcon_AcceptsIcoFramesAndRejectsMalformedData()
+    {
+        using var tray = new SystemTrayIconHost();
+
+        Assert.True(tray.SetIcon(BuildIco(16, 32)));
+        Assert.False(tray.SetIcon([]));
+        Assert.False(tray.SetIcon([0, 0, 1, 0, 1, 0])); // directory claims a frame it does not contain
+
+        byte[] lyingOffset = BuildIco(16);
+        BitConverter.GetBytes(uint.MaxValue).CopyTo(lyingOffset, 6 + 12);
+        Assert.False(tray.SetIcon(lyingOffset));
+
+        // The shipped brand icons (embedded in SnapFind.App for the theme-following tray) must load too.
+        foreach (string name in new[] { "SnapFind.Tray.Dark.ico", "SnapFind.Tray.Light.ico" })
+        {
+            using Stream? stream = typeof(SnapFind.App.MainWindow).Assembly.GetManifestResourceStream(name);
+            Assert.NotNull(stream);
+            byte[] ico = new byte[stream.Length];
+            stream.ReadExactly(ico);
+            Assert.True(tray.SetIcon(ico), name);
+        }
+    }
+
+    /// <summary>Minimal .ico with one opaque 32-bit DIB frame per size.</summary>
+    private static byte[] BuildIco(params int[] sizes)
+    {
+        var frames = sizes.Select(s =>
+        {
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            w.Write(40); w.Write(s); w.Write(s * 2); w.Write((short)1); w.Write((short)32);
+            w.Write(new byte[24]);
+            for (int i = 0; i < s * s; i++) w.Write(0xFF336699u);
+            w.Write(new byte[((s + 31) / 32) * 4 * s]);
+            return ms.ToArray();
+        }).ToArray();
+
+        using var ico = new MemoryStream();
+        using var iw = new BinaryWriter(ico);
+        iw.Write((short)0); iw.Write((short)1); iw.Write((short)sizes.Length);
+        int offset = 6 + 16 * sizes.Length;
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            iw.Write((byte)sizes[i]); iw.Write((byte)sizes[i]); iw.Write((short)0);
+            iw.Write((short)1); iw.Write((short)32); iw.Write(frames[i].Length); iw.Write(offset);
+            offset += frames[i].Length;
+        }
+
+        foreach (byte[] frame in frames) iw.Write(frame);
+        return ico.ToArray();
+    }
+
     [Fact]
     public async Task StaWorkerQueue_RunsOnStaThread_AndEnforcesTimeoutWithDegradationLog()
     {

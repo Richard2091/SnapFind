@@ -84,7 +84,8 @@ const levelLabel: Record<string, string> = { yes: '支持', partial: '部分', n
         <div class="tr head" role="row">
           <span role="columnheader" class="th topic">对比项</span>
           <span role="columnheader" class="th sf">
-            <img :src="withBase('/logo.svg')" alt="" width="20" height="20" />SnapFind
+            <img class="sf-logo-light" :src="withBase('/logo-light.svg')" alt="" width="20" height="20" />
+            <img class="sf-logo-dark" :src="withBase('/logo-dark.svg')" alt="" width="20" height="20" />SnapFind
           </span>
           <span role="columnheader" class="th other">Listary</span>
         </div>

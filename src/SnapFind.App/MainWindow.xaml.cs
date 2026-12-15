@@ -26,6 +26,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     private readonly WindowLayoutStore? _layoutStore;
     private readonly GlobalHotKeyHost _hotKeyHost = new();
     private readonly SystemTrayIconHost _trayHost = new();
+    private bool? _trayIconIsDark;
     private HwndSource? _hwndSource;
     private nint _hwnd;
     private bool _allowClose;
@@ -79,6 +80,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         _hotKeyHost.Register(_hwnd, PreferredHotKeyPreset);
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
         _trayHost.Initialize(_hwnd, $"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
+        ApplyTrayIcon(_themeManager.IsDarkMode);
 
         PlaceLauncher();
         _vm.RefreshInitialHotItems();
@@ -138,6 +140,24 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     private void OnThemeChanged(bool isDarkMode, SnapFindBackdropKind backdropKind)
     {
         // Layered rounded floating surface draws directly via DynamicResource brushes.
+        ApplyTrayIcon(isDarkMode);
+    }
+
+    /// <summary>Tray brand mark follows the resolved Light/Dark appearance (embedded SnapFind[.Light].ico).</summary>
+    private void ApplyTrayIcon(bool isDarkMode)
+    {
+        if (_trayIconIsDark == isDarkMode) return;
+
+        string name = isDarkMode ? "SnapFind.Tray.Dark.ico" : "SnapFind.Tray.Light.ico";
+        using System.IO.Stream? stream = typeof(MainWindow).Assembly.GetManifestResourceStream(name);
+        if (stream is null) return;
+
+        byte[] ico = new byte[stream.Length];
+        stream.ReadExactly(ico);
+        if (_trayHost.SetIcon(ico))
+        {
+            _trayIconIsDark = isDarkMode;
+        }
     }
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)

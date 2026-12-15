@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SnapFind">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D2638"/><stop offset="1" stop-color="#0A0E17"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".14"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".03"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)"/>
+  <rect x="1.375" y="1.375" width="61.25" height="61.25" rx="14.625" fill="none" stroke="url(#edge)" stroke-width=".75"/>
+  <g fill="none" stroke="#F1F5F9" stroke-width="7" stroke-linecap="round">
+    <circle cx="29" cy="29" r="13"/>
+    <path d="M44.56 44.56 48.09 48.09"/>
+  </g>
+</svg>

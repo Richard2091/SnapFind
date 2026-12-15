@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SnapFind">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EBEFF5"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0F172A" stop-opacity=".05"/><stop offset="1" stop-color="#0F172A" stop-opacity=".12"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="21.4" y1="26.2" x2="26.2" y2="21.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563EB"/><stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#tile)"/>
+  <rect x="3.375" y="3.375" width="57.25" height="57.25" rx="15.625" fill="none" stroke="url(#edge)" stroke-width=".75"/>
+  <g fill="none" stroke="#0F172A" stroke-width="5" stroke-linecap="round">
+    <circle cx="28" cy="28" r="12.5"/>
+    <path d="M42.14 42.14 48.51 48.51"/>
+  </g>
+  <path d="M21.43 26.24A6.8 6.8 0 0 1 26.24 21.43" fill="none" stroke="url(#glint)" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

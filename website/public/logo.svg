@@ -1,22 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SnapFind">
+  <!-- Adaptive favicon: follows the OS appearance. Navbar/components use logo-light.svg / logo-dark.svg. -->
+  <style>
+    .t0{stop-color:#FFFFFF}.t1{stop-color:#EBEFF5}
+    .e0{stop-color:#0F172A;stop-opacity:.05}.e1{stop-color:#0F172A;stop-opacity:.12}
+    .g0{stop-color:#2563EB}.g1{stop-color:#38BDF8}.ink{stroke:#0F172A}
+    @media (prefers-color-scheme: dark){
+      .t0{stop-color:#1D2638}.t1{stop-color:#0A0E17}
+      .e0{stop-color:#FFFFFF;stop-opacity:.14}.e1{stop-color:#FFFFFF;stop-opacity:.03}
+      .g0{stop-color:#38BDF8}.g1{stop-color:#BAE6FD}.ink{stroke:#F1F5F9}
+    }
+  </style>
   <defs>
-    <linearGradient id="sf-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#16243a"/>
-      <stop offset="1" stop-color="#0a111d"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" class="t0"/><stop offset="1" class="t1"/>
     </linearGradient>
-    <linearGradient id="sf-edge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7dd3fc" stop-opacity=".9"/>
-      <stop offset=".5" stop-color="#38bdf8" stop-opacity=".25"/>
-      <stop offset="1" stop-color="#0ea5e9" stop-opacity=".6"/>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" class="e0"/><stop offset="1" class="e1"/>
     </linearGradient>
-    <linearGradient id="sf-lens" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9ee7ff"/>
-      <stop offset="1" stop-color="#1d9bf0"/>
+    <linearGradient id="glint" x1="21.4" y1="26.2" x2="26.2" y2="21.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0" class="g0"/><stop offset="1" class="g1"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#sf-bg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" fill="none" stroke="url(#sf-edge)" stroke-width="1.5"/>
-  <circle cx="28" cy="28" r="12.5" fill="none" stroke="url(#sf-lens)" stroke-width="6"/>
-  <circle cx="28" cy="28" r="5" fill="#e0f7ff" opacity=".9"/>
-  <path d="M37.5 37.5 47 47" stroke="#e0f7ff" stroke-width="6.5" stroke-linecap="round"/>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#tile)"/>
+  <rect x="3.375" y="3.375" width="57.25" height="57.25" rx="15.625" fill="none" stroke="url(#edge)" stroke-width=".75"/>
+  <g class="ink" fill="none" stroke-width="5" stroke-linecap="round">
+    <circle cx="28" cy="28" r="12.5"/>
+    <path d="M42.14 42.14 48.51 48.51"/>
+  </g>
+  <path d="M21.43 26.24A6.8 6.8 0 0 1 26.24 21.43" fill="none" stroke="url(#glint)" stroke-width="2.6" stroke-linecap="round"/>
 </svg>

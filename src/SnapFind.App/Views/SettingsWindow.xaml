@@ -43,27 +43,30 @@
                 <DockPanel LastChildFill="True">
                     <!-- Brand Header -->
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,2,6,18">
-                        <Border Width="34"
-                                Height="34"
-                                CornerRadius="9"
-                                Margin="0,0,10,0">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#11192B" Offset="0" />
-                                    <GradientStop Color="#1D3557" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                            <Path Width="17"
-                                  Height="17"
-                                  Stretch="Uniform"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Center"
-                                  Stroke="#38BDF8"
-                                  StrokeThickness="2"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  Data="M 7,2 A 5,5 0 1 0 7,12 A 5,5 0 1 0 7,2 Z M 10.6,10.6 L 14,14" />
-                        </Border>
+                        <!-- Brand mark on the 64-unit grid of assets/brand/snapfind-*.svg; colors follow the theme -->
+                        <Viewbox Width="36" Height="36" Margin="-1,0,9,0">
+                            <Canvas Width="64" Height="64">
+                                <Rectangle Canvas.Left="3"
+                                           Canvas.Top="3"
+                                           Width="58"
+                                           Height="58"
+                                           RadiusX="16"
+                                           RadiusY="16"
+                                           Fill="{DynamicResource SfLogoTileBrush}"
+                                           Stroke="{DynamicResource SfLogoEdgeBrush}"
+                                           StrokeThickness="0.75" />
+                                <Path Stroke="{DynamicResource SfLogoInkBrush}"
+                                      StrokeThickness="5"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Data="M 15.5,28 A 12.5,12.5 0 1 1 40.5,28 A 12.5,12.5 0 1 1 15.5,28 Z M 42.14,42.14 L 48.51,48.51" />
+                                <Path Stroke="{DynamicResource SfLogoGlintBrush}"
+                                      StrokeThickness="2.6"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Data="M 21.43,26.24 A 6.8,6.8 0 0 1 26.24,21.43" />
+                            </Canvas>
+                        </Viewbox>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="SnapFind"
                                        FontSize="15"

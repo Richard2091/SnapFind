@@ -10,7 +10,8 @@ const { theme } = useData<SnapFindThemeConfig>()
     <div class="sf-container">
       <div class="cta">
         <div class="cta-glow" aria-hidden="true" />
-        <img class="cta-logo" :src="withBase('/logo.svg')" alt="" width="64" height="64" />
+        <img class="cta-logo sf-logo-light" :src="withBase('/logo-light.svg')" alt="" width="64" height="64" />
+        <img class="cta-logo sf-logo-dark" :src="withBase('/logo-dark.svg')" alt="" width="64" height="64" />
         <h2 class="cta-title">按下 <kbd>Alt</kbd> + <kbd>Space</kbd>，从此不再翻文件夹</h2>
         <p class="cta-lead">免费下载，安装后后台自动建立索引。喜欢的话，给仓库点个 Star 就是最好的支持。</p>
         <div class="cta-actions">

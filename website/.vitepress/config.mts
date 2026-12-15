@@ -69,7 +69,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
     repo: repoUrl,
     releases: `${repoUrl}/releases/latest`,
 
-    logo: { src: '/logo.svg', alt: 'SnapFind' },
+    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'SnapFind' },
     siteTitle: 'SnapFind',
 
     nav: [

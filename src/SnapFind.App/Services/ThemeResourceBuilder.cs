@@ -66,6 +66,12 @@ public static class ThemeResourceBuilder
             isDark ? "#30FFFFFF" : "#160F172A",
             isDark ? "#66000000" : "#380F172A");
         dict["SfAccentGlowColor"] = WithAlpha(ParseColor(p.Accent), isDark ? (byte)0x66 : (byte)0x40);
+
+        // Brand mark (assets/brand): the tile flips with the appearance, the lens takes the theme's ink and the glint its accent.
+        dict["SfLogoTileBrush"] = CreateFrozenTwoStopGradient(isDark ? "#1D2638" : "#FFFFFF", isDark ? "#0A0E17" : "#EBEFF5");
+        dict["SfLogoEdgeBrush"] = CreateFrozenTwoStopGradient(isDark ? "#24FFFFFF" : "#0D0F172A", isDark ? "#08FFFFFF" : "#1F0F172A");
+        dict["SfLogoInkBrush"] = CreateFrozenBrush(p.TextPrimary);
+        dict["SfLogoGlintBrush"] = CreateFrozenBrush(p.Accent);
         return dict;
     }
 
@@ -115,6 +121,13 @@ public static class ThemeResourceBuilder
                 new GradientStop(ParseColor(bottomHex), 1.0)
             ]
         };
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateFrozenTwoStopGradient(string topHex, string bottomHex)
+    {
+        var brush = new LinearGradientBrush(ParseColor(topHex), ParseColor(bottomHex), new Point(0, 0), new Point(0, 1));
         brush.Freeze();
         return brush;
     }

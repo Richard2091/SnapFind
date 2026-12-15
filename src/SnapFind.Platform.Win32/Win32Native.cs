@@ -247,6 +247,17 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     public static partial nint LoadIconW(nint hInstance, nint lpIconName);
 
+    /// <summary>Builds an HICON from one .ico frame (32-bit DIB or PNG bits); caller owns it (DestroyIcon).</summary>
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial nint CreateIconFromResourceEx(
+        byte* presbits,
+        uint dwResSize,
+        [MarshalAs(UnmanagedType.Bool)] bool fIcon,
+        uint dwVer,
+        int cxDesired,
+        int cyDesired,
+        uint flags);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct ShellExecuteInfoW
     {

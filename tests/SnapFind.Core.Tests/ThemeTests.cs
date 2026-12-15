@@ -480,6 +480,22 @@ public sealed class ThemeTests : IDisposable
     }
 
     [Fact]
+    public void ResourceBuilder_LogoBrushesFollowAppearanceAndThemeColors()
+    {
+        ThemeDefinition theme = BuiltInThemes.GetById(BuiltInThemes.DefaultThemeId);
+
+        ResourceDictionary light = ThemeResourceBuilder.Build(theme.Light, isDark: false);
+        ResourceDictionary dark = ThemeResourceBuilder.Build(theme.Dark, isDark: true);
+
+        Assert.Equal(BrushColor(light, "SfTextPrimaryBrush"), BrushColor(light, "SfLogoInkBrush"));
+        Assert.Equal(BrushColor(dark, "SfTextPrimaryBrush"), BrushColor(dark, "SfLogoInkBrush"));
+        Assert.Equal(BrushColor(dark, "SfAccentBrush"), BrushColor(dark, "SfLogoGlintBrush"));
+        Assert.Equal(Colors.White, ((LinearGradientBrush)light["SfLogoTileBrush"]).GradientStops[0].Color);
+        Assert.Equal(Color.FromRgb(0x1D, 0x26, 0x38), ((LinearGradientBrush)dark["SfLogoTileBrush"]).GradientStops[0].Color);
+        Assert.IsType<LinearGradientBrush>(dark["SfLogoEdgeBrush"]);
+    }
+
+    [Fact]
     public void ThemeManager_UnbuildableThemeUpdate_KeepsLiveResourcesAndLastValidVersion()
     {
         using var manager = new ThemeManager(Dispatcher.CurrentDispatcher);
