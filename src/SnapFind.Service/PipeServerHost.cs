@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
 using SnapFind.Engine;
@@ -7,41 +6,90 @@ using SnapFind.Protocol;
 
 namespace SnapFind.Service;
 
+/// <summary>Test/hosting seams for <see cref="PipeServerHost"/>. Defaults are the production behaviour.</summary>
+public sealed class PipeServerHostOptions
+{
+    /// <summary>Hide other users' <c>C:\Users\&lt;OtherUser&gt;</c> trees from search results (default on).</summary>
+    public bool FilterOtherUserProfiles { get; init; } = true;
+
+    /// <summary>Pre-handshake client check. Defaults to <see cref="PipeClientInspector.Verify"/>.</summary>
+    public Func<NamedPipeServerStream, ClientAdmission>? ClientVerifier { get; init; }
+
+    /// <summary>Per-client profile filter. Defaults to <see cref="UserProfilePathFilter.CreateForClient"/>.</summary>
+    public Func<PipeClientInfo?, UserProfilePathFilter>? ProfileFilterFactory { get; init; }
+
+    /// <summary>Clock used by the reindex cooldown.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+}
+
 /// <summary>
 /// Full-duplex multiplexed Named Pipe server supporting concurrent requests, event broadcasts, and instant CancellationToken aborts.
+/// Enforces the service-mode guards from docs/architecture.md §2.1: pre-handshake client token check, at most
+/// <see cref="MaxConcurrentClients"/> connections, a <see cref="ReindexCooldown"/> between reindex requests, and
+/// per-client filtering of other users' profile paths.
 /// </summary>
 public sealed class PipeServerHost : IAsyncDisposable
 {
     public const int MaxConcurrentClients = 4;
-    private static readonly TimeSpan ReindexCooldown = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan ReindexCooldown = TimeSpan.FromSeconds(5);
+
+    private const int EngineResultCap = 500;
 
     private readonly string _pipeName;
     private readonly bool _standalone;
     private readonly IIndexEngine _engine;
     private readonly PipeSecurity _pipeSecurity;
-    private readonly ConcurrentDictionary<int, (NamedPipeServerStream Pipe, SemaphoreSlim WriteLock)> _clients = new();
+    private readonly Func<NamedPipeServerStream, ClientAdmission> _clientVerifier;
+    private readonly Func<PipeClientInfo?, UserProfilePathFilter> _profileFilterFactory;
+    private readonly TimeProvider _timeProvider;
+    private readonly ConcurrentDictionary<int, ClientSession> _clients = new();
+    private readonly Lock _reindexGate = new();
+    private long? _lastReindexTimestamp;
     private int _nextClientId;
-    private long _lastReindexTimestamp;
+    private long _rejectedClientCount;
 
-    public PipeServerHost(string pipeName, bool standalone, IIndexEngine engine)
+    public PipeServerHost(string pipeName, bool standalone, IIndexEngine engine, PipeServerHostOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         ArgumentNullException.ThrowIfNull(engine);
+
+        options ??= new PipeServerHostOptions();
 
         _pipeName = pipeName;
         _standalone = standalone;
         _engine = engine;
         _pipeSecurity = PipeSecurityFactory.Create(standalone);
+        _clientVerifier = options.ClientVerifier ?? PipeClientInspector.Verify;
+        _timeProvider = options.TimeProvider;
+        _profileFilterFactory = options.FilterOtherUserProfiles
+            ? options.ProfileFilterFactory ?? (static client => UserProfilePathFilter.CreateForClient(client?.UserSid))
+            : static _ => UserProfilePathFilter.None;
     }
 
-    public NamedPipeServerStream CreateListeningInstance()
+    /// <summary>Connections that passed admission and are currently being served.</summary>
+    public int ActiveClientCount => _clients.Count;
+
+    /// <summary>Connections dropped before the handshake by the client check.</summary>
+    public long RejectedClientCount => Interlocked.Read(ref _rejectedClientCount);
+
+    /// <param name="firstInstance">
+    /// Fail (IOException / UnauthorizedAccessException) if the pipe name already exists, so another process cannot
+    /// squat on it and have this server silently join its instances. Use for the very first instance only.
+    /// </param>
+    public NamedPipeServerStream CreateListeningInstance(bool firstInstance = false)
     {
+        PipeOptions options = PipeOptions.Asynchronous;
+        if (firstInstance)
+        {
+            options |= PipeOptions.FirstPipeInstance;
+        }
+
         return NamedPipeServerStreamAcl.Create(
             pipeName: _pipeName,
             direction: PipeDirection.InOut,
             maxNumberOfServerInstances: MaxConcurrentClients,
             transmissionMode: PipeTransmissionMode.Byte,
-            options: PipeOptions.Asynchronous,
+            options: options,
             inBufferSize: 0,
             outBufferSize: 0,
             pipeSecurity: _pipeSecurity);
@@ -51,12 +99,14 @@ public sealed class PipeServerHost : IAsyncDisposable
     {
         List<Task> activeClients = [];
         NamedPipeServerStream? nextPipe = preboundFirstInstance;
+        int consecutiveConnectFailures = 0;
 
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                // Prune finished client tasks.
+                // Connection cap: no listening instance exists while MaxConcurrentClients are being served,
+                // so extra clients see ERROR_PIPE_BUSY until a slot frees up.
                 activeClients.RemoveAll(static t => t.IsCompleted);
                 if (activeClients.Count >= MaxConcurrentClients)
                 {
@@ -76,12 +126,31 @@ public sealed class PipeServerHost : IAsyncDisposable
                     await server.DisposeAsync().ConfigureAwait(false);
                     break;
                 }
+                catch (IOException)
+                {
+                    // Client connected and vanished before ConnectNamedPipe completed (ERROR_NO_DATA etc.).
+                    // Never let a misbehaving local client take the whole service down; back off briefly instead.
+                    await server.DisposeAsync().ConfigureAwait(false);
+                    consecutiveConnectFailures++;
+                    TimeSpan backoff = TimeSpan.FromMilliseconds(Math.Min(1_000, 20 * consecutiveConnectFailures));
+                    try
+                    {
+                        await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
                 catch
                 {
                     await server.DisposeAsync().ConfigureAwait(false);
                     throw;
                 }
 
+                consecutiveConnectFailures = 0;
                 activeClients.Add(HandleClientAsync(server, cancellationToken));
             }
         }
@@ -101,9 +170,40 @@ public sealed class PipeServerHost : IAsyncDisposable
 
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken hostCancellation)
     {
+        // Pre-handshake admission: nothing is read from or written to an unverified client.
+        ClientAdmission admission;
+        try
+        {
+            admission = _clientVerifier(pipe);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            admission = ClientAdmission.Reject(ClientRejectReason.TokenUnavailable);
+        }
+
+        if (!admission.IsAllowed)
+        {
+            Interlocked.Increment(ref _rejectedClientCount);
+            await pipe.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+
+        UserProfilePathFilter profileFilter;
+        try
+        {
+            profileFilter = _profileFilterFactory(admission.Client);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Fail closed: a client whose filter cannot be built is not served.
+            Interlocked.Increment(ref _rejectedClientCount);
+            await pipe.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+
         int clientId = Interlocked.Increment(ref _nextClientId);
-        var writeLock = new SemaphoreSlim(1, 1);
-        _clients[clientId] = (pipe, writeLock);
+        var session = new ClientSession(pipe, new SemaphoreSlim(1, 1), profileFilter);
+        _clients[clientId] = session;
         var inFlight = new ConcurrentDictionary<long, CancellationTokenSource>();
         List<Task> handlerTasks = [];
 
@@ -150,7 +250,7 @@ public sealed class PipeServerHost : IAsyncDisposable
                     inFlight[envelope.CorrelationId] = requestCts;
 
                     handlerTasks.RemoveAll(static t => t.IsCompleted);
-                    handlerTasks.Add(DispatchRequestAsync(pipe, writeLock, envelope, inFlight, requestCts));
+                    handlerTasks.Add(DispatchRequestAsync(session, envelope, inFlight, requestCts));
                 }
             }
         }
@@ -182,21 +282,22 @@ public sealed class PipeServerHost : IAsyncDisposable
                 }
             }
 
-            writeLock.Dispose();
+            session.WriteLock.Dispose();
             await pipe.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     private async Task DispatchRequestAsync(
-        NamedPipeServerStream pipe,
-        SemaphoreSlim writeLock,
+        ClientSession session,
         IpcEnvelope requestEnvelope,
         ConcurrentDictionary<long, CancellationTokenSource> inFlight,
         CancellationTokenSource requestCts)
     {
+        NamedPipeServerStream pipe = session.Pipe;
+        SemaphoreSlim writeLock = session.WriteLock;
         try
         {
-            IpcEnvelope response = await ExecuteMethodAsync(requestEnvelope, requestCts.Token).ConfigureAwait(false);
+            IpcEnvelope response = await ExecuteMethodAsync(session, requestEnvelope, requestCts.Token).ConfigureAwait(false);
             if (!requestCts.IsCancellationRequested && pipe.IsConnected)
             {
                 await IpcFrameCodec.WriteEnvelopeAsync(pipe, response, writeLock, CancellationToken.None).ConfigureAwait(false);
@@ -247,7 +348,7 @@ public sealed class PipeServerHost : IAsyncDisposable
         }
     }
 
-    private async Task<IpcEnvelope> ExecuteMethodAsync(IpcEnvelope envelope, CancellationToken ct)
+    private async Task<IpcEnvelope> ExecuteMethodAsync(ClientSession session, IpcEnvelope envelope, CancellationToken ct)
     {
         switch (envelope.Method)
         {
@@ -274,7 +375,7 @@ public sealed class PipeServerHost : IAsyncDisposable
                         Error: new IpcError(IpcErrorCodes.InvalidPayload, "Missing or invalid search payload."));
                 }
 
-                SearchResponse result = await _engine.SearchAsync(req, ct).ConfigureAwait(false);
+                SearchResponse result = await SearchWithProfileFilterAsync(req, session.ProfileFilter, ct).ConfigureAwait(false);
                 return new IpcEnvelope(
                     MessageKind.Response,
                     envelope.CorrelationId,
@@ -284,24 +385,15 @@ public sealed class PipeServerHost : IAsyncDisposable
 
             case IpcMethods.Reindex:
             {
-                long now = Stopwatch.GetTimestamp();
-                long prev = Interlocked.Read(ref _lastReindexTimestamp);
-                if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < ReindexCooldown)
+                if (!TryEnterReindexWindow(out TimeSpan retryAfter))
                 {
                     return new IpcEnvelope(
                         MessageKind.Response,
                         envelope.CorrelationId,
                         envelope.Method,
-                        Error: new IpcError(IpcErrorCodes.RateLimited, "Reindex is on cooldown (minimum 5s interval)."));
-                }
-
-                if (Interlocked.CompareExchange(ref _lastReindexTimestamp, now, prev) != prev)
-                {
-                    return new IpcEnvelope(
-                        MessageKind.Response,
-                        envelope.CorrelationId,
-                        envelope.Method,
-                        Error: new IpcError(IpcErrorCodes.RateLimited, "Reindex already triggered."));
+                        Error: new IpcError(
+                            IpcErrorCodes.RateLimited,
+                            $"Reindex is on cooldown (minimum {ReindexCooldown.TotalSeconds:0}s interval); retry in {Math.Ceiling(retryAfter.TotalSeconds):0}s."));
                 }
 
                 ReindexRequest? req = SnapFindJsonContext.DeserializePayload(envelope.Payload, SnapFindJsonContext.Default.ReindexRequest);
@@ -322,6 +414,68 @@ public sealed class PipeServerHost : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Global (all clients) reindex rate limit. Every attempt inside the window is refused, and the window
+    /// starts at the last accepted request.
+    /// </summary>
+    private bool TryEnterReindexWindow(out TimeSpan retryAfter)
+    {
+        lock (_reindexGate)
+        {
+            long now = _timeProvider.GetTimestamp();
+            if (_lastReindexTimestamp is long previous)
+            {
+                TimeSpan elapsed = _timeProvider.GetElapsedTime(previous, now);
+                if (elapsed < ReindexCooldown)
+                {
+                    retryAfter = ReindexCooldown - elapsed;
+                    return false;
+                }
+            }
+
+            _lastReindexTimestamp = now;
+            retryAfter = TimeSpan.Zero;
+            return true;
+        }
+    }
+
+    private async Task<SearchResponse> SearchWithProfileFilterAsync(
+        SearchRequest request,
+        UserProfilePathFilter filter,
+        CancellationToken ct)
+    {
+        if (filter.IsEmpty)
+        {
+            return await _engine.SearchAsync(request, ct).ConfigureAwait(false);
+        }
+
+        if (filter.IsAtOrUnderBlockedRoot(request.ScopePath))
+        {
+            return new SearchResponse([], 0, 0);
+        }
+
+        // Over-fetch so hidden rows do not starve the visible Top-N.
+        int requested = Math.Clamp(request.MaxResults, 1, EngineResultCap);
+        SearchRequest fetch = request with { MaxResults = Math.Min(EngineResultCap, requested * 2) };
+        SearchResponse raw = await _engine.SearchAsync(fetch, ct).ConfigureAwait(false);
+
+        var visible = new List<SearchResultDto>(Math.Min(raw.Items.Count, requested));
+        int hidden = 0;
+        foreach (SearchResultDto item in raw.Items)
+        {
+            if (filter.Hides(item))
+            {
+                hidden++;
+            }
+            else if (visible.Count < requested)
+            {
+                visible.Add(item);
+            }
+        }
+
+        return new SearchResponse(visible, Math.Max(0, raw.TotalMatched - hidden), raw.ElapsedMs);
+    }
+
     public async Task BroadcastEventAsync(string method, JsonElement payload, CancellationToken cancellationToken = default)
     {
         if (_clients.IsEmpty)
@@ -330,7 +484,7 @@ public sealed class PipeServerHost : IAsyncDisposable
         }
 
         var eventEnvelope = new IpcEnvelope(MessageKind.Event, 0, method, payload);
-        foreach (KeyValuePair<int, (NamedPipeServerStream Pipe, SemaphoreSlim WriteLock)> kv in _clients)
+        foreach (KeyValuePair<int, ClientSession> kv in _clients)
         {
             if (!kv.Value.Pipe.IsConnected)
             {
@@ -353,4 +507,6 @@ public sealed class PipeServerHost : IAsyncDisposable
     {
         return ValueTask.CompletedTask;
     }
+
+    private sealed record ClientSession(NamedPipeServerStream Pipe, SemaphoreSlim WriteLock, UserProfilePathFilter ProfileFilter);
 }

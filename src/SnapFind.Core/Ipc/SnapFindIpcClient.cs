@@ -137,8 +137,10 @@ public sealed class SnapFindIpcClient : IAsyncDisposable
 
             _pipe = pipe;
             _sessionCts = new CancellationTokenSource();
-            _readLoopTask = RunReadLoopAsync(pipe, _sessionCts.Token);
+            // Mark Connected before the read loop starts: if the server drops us immediately (e.g. the service
+            // rejects a Low IL / AppContainer caller before the handshake), the loop's Disconnected must win.
             SetState(IpcConnectionState.Connected);
+            _readLoopTask = RunReadLoopAsync(pipe, _sessionCts.Token);
         }
         finally
         {
