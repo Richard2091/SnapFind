@@ -12,6 +12,7 @@ using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Core.Settings;
 using SnapFind.Core.Storage;
+using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Dialogs;
 using SnapFind.Platform.Win32.Explorer;
@@ -42,6 +43,8 @@ public partial class App : Application, IDisposable
     private SearchOrchestrator? _orchestrator;
     private ExtensionPluginSet? _extensionPlugins;
     private ThemeManager? _themeManager;
+    private UserThemeCatalog? _themeCatalog;
+    private readonly List<string> _pendingStatus = [];
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
     private SettingsViewModel? _settingsViewModel;
@@ -91,8 +94,23 @@ public partial class App : Application, IDisposable
         _settingsStore = new AppSettingsStore(paths.SettingsFilePath, paths.LegacySettingsFilePath);
         _currentSettings = _settingsStore.Load();
 
+        if (_settingsStore.LastLoadError is { } loadError)
+        {
+            _pendingStatus.Add($"settings.jsonc 解析失败，本次使用默认配置：{loadError}");
+        }
+
+        // User themes (themes/<id>/theme.json): validated in isolation; a broken file never blanks the UI.
+        UserThemeCatalog.WriteScaffold(paths.ThemesDirectory);
+        _themeCatalog = new UserThemeCatalog(paths.ThemesDirectory);
+        foreach (ThemeLoadIssue issue in _themeCatalog.Load())
+        {
+            _pendingStatus.Add($"theme.json 校验失败 · {issue.Format()}");
+        }
+
         _themeManager = new ThemeManager(Dispatcher);
+        _themeManager.ThemeApplyFailed += ReportStatus;
         _themeManager.Initialize();
+        _ = _themeManager.SetUserThemes(_themeCatalog.Themes);
         _themeManager.SetTheme(_currentSettings.ThemeId, _currentSettings.ColorMode);
 
         _frecency = new FrecencyStore(paths.FrecencyDbPath);
@@ -162,9 +180,17 @@ public partial class App : Application, IDisposable
         _settingsStore.ExternalChangeFailed += error =>
             _ = Dispatcher.InvokeAsync(() => _viewModel?.ShowTransientStatus($"settings.jsonc 解析失败，已保留当前配置：{error}"));
         _settingsStore.StartWatching();
-        if (_settingsStore.LastLoadError is { } loadError)
+
+        _themeCatalog.ThemesChanged += themes =>
+            _ = Dispatcher.InvokeAsync(() => OnUserThemesChanged(themes));
+        _themeCatalog.ThemeLoadFailed += issue =>
+            _ = Dispatcher.InvokeAsync(() => ReportStatus($"theme.json 校验失败，已保留当前主题 · {issue.Format()}"));
+        _themeCatalog.StartWatching();
+
+        if (_pendingStatus.Count > 0)
         {
-            _viewModel.ShowTransientStatus($"settings.jsonc 解析失败，本次使用默认配置：{loadError}");
+            _viewModel.ShowTransientStatus(string.Join("；", _pendingStatus));
+            _pendingStatus.Clear();
         }
 
         var pluginServices = new DefaultPluginHostServices(text => Dispatcher.Invoke(() => Clipboard.SetText(text)));
@@ -355,11 +381,42 @@ public partial class App : Application, IDisposable
                     (_, string message) = ElevatedTaskManager.UninstallElevatedTask();
                     report(message);
                 },
-                () => _viewModel is not null ? _viewModel.BuildDiagnosticReportAsync() : Task.FromResult(string.Empty));
+                () => _viewModel is not null ? _viewModel.BuildDiagnosticReportAsync() : Task.FromResult(string.Empty),
+                _themeCatalog?.ThemesDirectory);
             _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager);
         }
 
         _settingsWindow.ShowAndActivate();
+    }
+
+    /// <summary>Shows a non-blocking status banner (and Settings Center feedback); queued until the launcher exists.</summary>
+    private void ReportStatus(string message)
+    {
+        if (_viewModel is null)
+        {
+            _pendingStatus.Add(message);
+            return;
+        }
+
+        _viewModel.ShowTransientStatus(message);
+        _settingsViewModel?.ShowFeedback(message);
+    }
+
+    private void OnUserThemesChanged(IReadOnlyList<ThemeDefinition> themes)
+    {
+        if (_themeManager is null) return;
+
+        bool reapplied = _themeManager.SetUserThemes(themes);
+        _settingsViewModel?.RefreshAll();
+
+        if (reapplied && _themeManager.ActiveTheme is { IsUserDefined: true } active)
+        {
+            ReportStatus($"已热重载主题“{active.DisplayName}”");
+        }
+        else
+        {
+            ReportStatus($"自定义主题列表已更新（共 {_themeManager.UserThemes.Count} 个）");
+        }
     }
 
     private void ToggleFavoriteFolder(string path)
@@ -420,7 +477,8 @@ public partial class App : Application, IDisposable
     {
         var lines = new List<string>
         {
-            $"Settings: {_settingsStore?.FilePath}{(_settingsStore?.LastLoadError is { } err ? $" (load error: {err})" : string.Empty)}"
+            $"Settings: {_settingsStore?.FilePath}{(_settingsStore?.LastLoadError is { } err ? $" (load error: {err})" : string.Empty)}",
+            $"Themes: {_themeCatalog?.ThemesDirectory} · active={_themeManager?.CurrentThemeId} requested={_themeManager?.RequestedThemeId} · user=[{string.Join(", ", _themeManager?.UserThemes.Select(t => t.Id) ?? [])}]"
         };
 
         if (_extensionPlugins is null)
@@ -528,6 +586,9 @@ public partial class App : Application, IDisposable
         _wakeEvent = null;
         _wakeCts?.Dispose();
         _wakeCts = null;
+
+        _themeCatalog?.Dispose();
+        _themeCatalog = null;
 
         _themeManager?.Dispose();
         _themeManager = null;

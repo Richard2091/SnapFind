@@ -394,6 +394,33 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+
+                                <!-- User themes: themes\<id>\theme.json, hot-reloaded with crash isolation -->
+                                <Border Style="{StaticResource SfSettingsCardStyle}"
+                                        Margin="0,2,12,0"
+                                        Visibility="{Binding CanOpenThemesFolder, Converter={StaticResource BoolToVis}}">
+                                    <DockPanel LastChildFill="True">
+                                        <ui:Button DockPanel.Dock="Right"
+                                                   Content="打开主题文件夹"
+                                                   Icon="{ui:SymbolIcon FolderOpen24}"
+                                                   Click="OnOpenThemesFolderClick"
+                                                   VerticalAlignment="Center"
+                                                   Margin="12,0,0,0" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource SfIconTileBgBrush}" Margin="0,0,14,0">
+                                                <ui:SymbolIcon Symbol="Color24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
+                                            </Border>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="自定义主题" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                                <TextBlock Text="在 themes\&lt;主题 ID&gt;\theme.json 中编写配色，保存后自动热重载；校验失败时保留当前主题"
+                                                           FontSize="11.5"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
                             </StackPanel>
 
                             <!-- PAGE 2: FAVORITE FOLDERS -->

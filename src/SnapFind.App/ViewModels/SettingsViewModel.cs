@@ -37,6 +37,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly Action<Action<string>>? _installElevatedTask;
     private readonly Action<Action<string>>? _uninstallElevatedTask;
     private readonly Func<Task<string>>? _buildDiagnostics;
+    private readonly string? _themesDirectory;
 
     private int _selectedNavIndex;
     private string _newFavoritePath = string.Empty;
@@ -51,7 +52,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Func<bool>? isElevatedTaskInstalled = null,
         Action<Action<string>>? installElevatedTask = null,
         Action<Action<string>>? uninstallElevatedTask = null,
-        Func<Task<string>>? buildDiagnostics = null)
+        Func<Task<string>>? buildDiagnostics = null,
+        string? themesDirectory = null)
     {
         _getSettings = getSettings;
         _updateSettings = updateSettings;
@@ -62,6 +64,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _installElevatedTask = installElevatedTask;
         _uninstallElevatedTask = uninstallElevatedTask;
         _buildDiagnostics = buildDiagnostics;
+        _themesDirectory = themesDirectory;
 
         RefreshAll();
     }
@@ -242,14 +245,16 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         Themes.Clear();
         bool dark = _themeManager.IsDarkMode;
-        foreach (ThemeDefinition t in BuiltInThemes.All)
+        foreach (ThemeDefinition t in _themeManager.AvailableThemes)
         {
             ThemePaletteSpec spec = dark ? t.Dark : t.Light;
             string cardHex = dark ? "#22FFFFFF" : "#FFFFFFFF";
             Themes.Add(new ThemeChoiceItem(
                 t.Id,
                 t.DisplayName,
-                GetThemeDescription(t.Id),
+                t.IsUserDefined
+                    ? t.Description ?? $"自定义主题 · themes\\{t.Id}\\theme.json"
+                    : GetThemeDescription(t.Id),
                 spec.WindowBg,
                 cardHex,
                 spec.Accent,
@@ -292,6 +297,25 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         AppSettings s = _getSettings() with { ThemeId = themeId };
         _updateSettings(s);
         RefreshAll();
+    }
+
+    public bool CanOpenThemesFolder => !string.IsNullOrEmpty(_themesDirectory);
+
+    /// <summary>Surfaces a status message (e.g. a theme.json validation error) in the Settings Center feedback bar.</summary>
+    public void ShowFeedback(string message) => FeedbackMessage = message;
+
+    public void OpenThemesFolder()
+    {
+        if (string.IsNullOrEmpty(_themesDirectory)) return;
+        try
+        {
+            Directory.CreateDirectory(_themesDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_themesDirectory}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            FeedbackMessage = $"无法打开主题文件夹：{ex.Message}";
+        }
     }
 
     public void SelectColorMode(ThemeColorMode mode)

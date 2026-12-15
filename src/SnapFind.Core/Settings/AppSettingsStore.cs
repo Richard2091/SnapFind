@@ -71,10 +71,10 @@ public sealed class AppSettingsStore : IDisposable
             s => JsonValue.Create(s.LaunchAtStartup),
             (s, e) => s with { LaunchAtStartup = e.GetBoolean() },
             BooleanSchema),
-        new(["appearance", "theme"], "主题 ID：" + string.Join(" / ", BuiltInThemes.All.Select(t => t.Id)),
+        new(["appearance", "theme"], "主题 ID：" + string.Join(" / ", BuiltInThemes.All.Select(t => t.Id)) + "，或 themes/<主题 ID>/theme.json 中的自定义主题",
             s => JsonValue.Create(s.ThemeId),
             (s, e) => s with { ThemeId = ReadString(e) },
-            () => new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(BuiltInThemes.All.Select(t => (JsonNode?)JsonValue.Create(t.Id)).ToArray()) }),
+            () => new JsonObject { ["type"] = "string", ["minLength"] = 1, ["examples"] = new JsonArray(BuiltInThemes.All.Select(t => (JsonNode?)JsonValue.Create(t.Id)).ToArray()) }),
         new(["appearance", "colorMode"], "深浅色策略：System（跟随系统）/ Light / Dark",
             s => JsonValue.Create(s.ColorMode.ToString()),
             (s, e) => s with { ColorMode = ReadColorMode(e) },
@@ -553,7 +553,11 @@ public sealed class AppSettingsStore : IDisposable
             return new AppSettings();
         }
 
-        string themeId = BuiltInThemes.GetById(raw.ThemeId).Id;
+        // Unknown IDs are kept: they may name a user theme (themes/<id>/theme.json) that is loaded, fixed or
+        // added later. ThemeManager falls back to the default theme while it cannot be resolved.
+        string themeId = string.IsNullOrWhiteSpace(raw.ThemeId)
+            ? BuiltInThemes.DefaultThemeId
+            : BuiltInThemes.TryGetById(raw.ThemeId)?.Id ?? raw.ThemeId.Trim();
         string hotkey = string.IsNullOrWhiteSpace(raw.HotKeyPreset) ? "Alt+Space" : raw.HotKeyPreset.Trim();
 
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
