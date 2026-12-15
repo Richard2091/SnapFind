@@ -30,3 +30,20 @@
 - **M4**：C# / 前缀 `oneshot` 脚本插件生态、`>diag` 自诊断、Windows Service 安装器与便携版打包
 - **M5**：基于 VitePress 的官网与在线文档站上线
 - **v1.1 扩展**：`override.xaml` 深度模板覆盖、常驻 `persistent` NDJSON 脚本、ALC 动态热卸载、签名 `uiAccess` 管理员弹窗兼容
+
+## 官网与文档站（`website/`）
+
+官网首页与中文在线文档基于 [VitePress](https://vitepress.dev/) 构建，规格见 [`docs/website.md`](docs/website.md)。需要 Node.js 18 及以上（CI 使用 Node 22）。
+
+```powershell
+cd website
+npm ci                  # 首次安装依赖（按 package-lock.json 锁定版本）
+npm run docs:dev        # 本地开发预览，热更新：http://localhost:5173/snapfind/
+npm run docs:build      # 生产构建，输出到 website/.vitepress/dist（死链会导致构建失败）
+npm run docs:preview    # 本地预览生产构建结果
+```
+
+- **目录**：首页组件位于 `website/.vitepress/theme/components/`；文档页面位于 `website/guide/`；更新日志为 `website/changelog.md`；站点配置（导航、侧边栏、本地中文搜索）为 `website/.vitepress/config.mts`。
+- **自动部署**：推送到 `main` 且改动涉及 `website/**` 时，[`.github/workflows/deploy-docs.yml`](.github/workflows/deploy-docs.yml) 会自动构建并发布到 GitHub Pages；也可在 Actions 页手动触发。首次使用需在仓库 **Settings → Pages → Source** 中选择 **GitHub Actions**。
+- **站点路径**：默认 `base: '/snapfind/'`，对应 `https://<owner>.github.io/snapfind/`。若仓库名不同，请同步修改 `config.mts` 中的 `base`；若使用自定义域名，请把 `base` 改为 `'/'` 并新增 `website/public/CNAME`。
+- **仓库链接**：导航栏、下载按钮与“编辑此页”链接中的 GitHub 地址依次取自环境变量 `SNAPFIND_REPO`（形如 `owner/name`）、Actions 自带的 `GITHUB_REPOSITORY`，最后回退到占位值 `snapfind/snapfind`。
