@@ -173,6 +173,8 @@ public partial class SettingsWindow : FluentWindow
         }
     }
 
+    private void OnOpenThemesFolderClick(object sender, RoutedEventArgs e) => _vm.OpenThemesFolder();
+
     private void OnColorModeClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ThemeColorMode mode })

@@ -14,6 +14,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\SnapFind.App\SnapFind.App.csproj" />
     <ProjectReference Include="..\..\src\SnapFind.Core\SnapFind.Core.csproj" />
     <ProjectReference Include="..\..\src\SnapFind.Engine\SnapFind.Engine.csproj" />
     <ProjectReference Include="..\..\src\SnapFind.Platform.Win32\SnapFind.Platform.Win32.csproj" />

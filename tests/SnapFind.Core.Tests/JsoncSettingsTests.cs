@@ -144,8 +144,10 @@ public sealed class JsoncSettingsTests : IDisposable
         Assert.True(AppSettingsStore.TryParse(text, out _, out _));
 
         JsonNode schema = JsonNode.Parse(File.ReadAllText(store.SchemaFilePath))!;
-        JsonNode themeEnum = schema["properties"]!["appearance"]!["properties"]!["theme"]!["enum"]!;
-        Assert.Equal(BuiltInThemes.All.Count, themeEnum.AsArray().Count);
+        // Built-in IDs are suggestions only (no enum): custom themes from themes/<id>/theme.json must validate too.
+        JsonNode themeSchema = schema["properties"]!["appearance"]!["properties"]!["theme"]!;
+        Assert.Null(themeSchema["enum"]);
+        Assert.Equal(BuiltInThemes.All.Count, themeSchema["examples"]!.AsArray().Count);
         Assert.NotNull(schema["properties"]!["plugins"]!["properties"]!["triggerOverrides"]);
     }
 

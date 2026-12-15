@@ -48,7 +48,8 @@ public sealed record ThemePaletteSpec(
     string ToastBorder,
     string ToastText,
     string IconFallback,
-    ThemeBackdropStyle Backdrop);
+    ThemeBackdropStyle Backdrop,
+    string? SpecularHighlight = null);
 
 /// <summary>
 /// A named SnapFind theme carrying paired Light and Dark palettes.
@@ -59,6 +60,18 @@ public sealed record ThemeDefinition(
     ThemePaletteSpec Light,
     ThemePaletteSpec Dark)
 {
+    /// <summary>Optional one-line description shown in the Settings Center theme picker.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>True for themes loaded from <c>themes/&lt;id&gt;/theme.json</c>.</summary>
+    public bool IsUserDefined { get; init; }
+
+    /// <summary>Full path of the <c>theme.json</c> a user theme was loaded from.</summary>
+    public string? SourcePath { get; init; }
+
+    /// <summary>Layout metrics declared by a user theme (parsed and validated; not yet consumed by the UI).</summary>
+    public ThemeMetrics? Metrics { get; init; }
+
     public (ThemePaletteSpec Palette, bool IsDark) Resolve(ThemeColorMode mode, bool systemIsDark)
     {
         bool isDark = mode switch
@@ -359,19 +372,25 @@ public static class BuiltInThemes
                 Backdrop: ThemeBackdropStyle.Acrylic))
     ];
 
-    public static ThemeDefinition GetById(string? id)
+    public static ThemeDefinition GetById(string? id) => TryGetById(id) ?? All[0];
+
+    /// <summary>The built-in theme with this ID (case-insensitive), or null.</summary>
+    public static ThemeDefinition? TryGetById(string? id)
     {
         if (!string.IsNullOrWhiteSpace(id))
         {
+            string trimmed = id.Trim();
             foreach (ThemeDefinition theme in All)
             {
-                if (string.Equals(theme.Id, id, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(theme.Id, trimmed, StringComparison.OrdinalIgnoreCase))
                 {
                     return theme;
                 }
             }
         }
 
-        return All[0];
+        return null;
     }
+
+    public static bool IsBuiltIn(string? id) => TryGetById(id) is not null;
 }
