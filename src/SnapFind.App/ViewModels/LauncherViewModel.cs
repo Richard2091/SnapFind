@@ -40,6 +40,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     private string _latencyText = string.Empty;
     private string _statusBannerText = string.Empty;
     private bool _showStatusBanner;
+    private bool _showEmptyState;
+    private DispatcherTimer? _emptyStateTimer;
     private bool _canRetryElevation;
     private string _hotKeyHint = "Alt+Space";
     private bool _uacDeclined;
@@ -87,6 +89,11 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _queryText = value;
                 CloseActionMenu();
                 OnPropertyChanged();
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    SetEmptyState(false);
+                }
+
                 TriggerSearch(value);
             }
         }
@@ -148,6 +155,23 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public bool HasLatencyText => !string.IsNullOrEmpty(_latencyText);
     public bool HasResults => Results.Count > 0;
+
+    /// <summary>
+    /// "Nothing found" hint. Debounced so the empty first batch of a progressive search never
+    /// flashes it before the real results arrive.
+    /// </summary>
+    public bool ShowEmptyState
+    {
+        get => _showEmptyState;
+        private set
+        {
+            if (_showEmptyState != value)
+            {
+                _showEmptyState = value;
+                OnPropertyChanged();
+            }
+        }
+    }
 
     public string StatusBannerText
     {
@@ -523,6 +547,35 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             : $"{batch.ElapsedMs:0.0} ms";
 
         OnPropertyChanged(nameof(HasResults));
+        SetEmptyState(Results.Count == 0 && !string.IsNullOrWhiteSpace(QueryText));
+    }
+
+    private void SetEmptyState(bool empty)
+    {
+        if (!empty)
+        {
+            _emptyStateTimer?.Stop();
+            ShowEmptyState = false;
+            return;
+        }
+
+        if (ShowEmptyState) return;
+
+        if (_emptyStateTimer is null)
+        {
+            _emptyStateTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(260)
+            };
+            _emptyStateTimer.Tick += (_, _) =>
+            {
+                _emptyStateTimer!.Stop();
+                ShowEmptyState = Results.Count == 0 && !string.IsNullOrWhiteSpace(QueryText);
+            };
+        }
+
+        _emptyStateTimer.Stop();
+        _emptyStateTimer.Start();
     }
 
     private async Task EnrichItemAsync(LauncherResultItemVm vm, CancellationToken ct)

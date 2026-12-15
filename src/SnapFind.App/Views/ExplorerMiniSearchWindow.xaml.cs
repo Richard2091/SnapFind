@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
@@ -85,9 +86,20 @@ public partial class ExplorerMiniSearchWindow : Window
         _vm.BeginSession(explorerHwnd, initial);
 
         PositionAtExplorerBottomRight(explorerHwnd);
+        bool wasVisible = IsVisible;
+        if (!wasVisible)
+        {
+            SurfaceAnimator.PrepareForShow(ShadowHost);
+        }
+
         VisibilityStateChanged?.Invoke(_hwnd, true);
         Show();
         VisibilityStateChanged?.Invoke(_hwnd, true);
+        if (!wasVisible)
+        {
+            // Anchored bottom-right of Explorer: rise up gently from that corner.
+            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.97, offsetY: 8, origin: new Point(1, 1));
+        }
 
         DwmBackdropHelper.ForceActivateWindow(_hwnd);
         Activate();

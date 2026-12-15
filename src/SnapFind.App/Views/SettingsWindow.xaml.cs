@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using Microsoft.Win32;
 using SnapFind.App.Behaviors;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Settings;
@@ -154,6 +155,12 @@ public partial class SettingsWindow : FluentWindow
     {
         if (sender is RadioButton { Tag: string raw } && int.TryParse(raw, out int index))
         {
+            if (_vm.SelectedNavIndex != index)
+            {
+                // Each page starts at the top so its cards can cascade in from a clean slate.
+                SmoothScroll.ResetToTop(ContentScroller);
+            }
+
             _vm.SelectedNavIndex = index;
         }
     }

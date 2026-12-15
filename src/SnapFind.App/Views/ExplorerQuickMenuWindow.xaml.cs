@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Frecency;
@@ -60,7 +61,7 @@ public partial class ExplorerQuickMenuWindow : Window
         base.OnDeactivated(e);
         if (!_allowClose && IsVisible)
         {
-            Hide();
+            AnimateHide();
         }
     }
 
@@ -132,7 +133,14 @@ public partial class ExplorerQuickMenuWindow : Window
         Left = cardLeft - pad.Left;
         Top = cardTop - pad.Top;
 
+        bool wasVisible = IsVisible;
+        if (!wasVisible)
+        {
+            SurfaceAnimator.PrepareForShow(ShadowHost);
+        }
+
         Show();
+        SurfaceAnimator.Enter(ShadowHost, fromScale: 0.95, offsetY: -6, origin: new Point(0, 0));
         DwmBackdropHelper.ForceActivateWindow(_hwnd);
         Activate();
         MenuFolderList.Focus();
@@ -145,7 +153,7 @@ public partial class ExplorerQuickMenuWindow : Window
             return;
         }
 
-        Hide();
+        AnimateHide();
 
         if (_isDesktop || _targetExplorerHwnd == 0)
         {
@@ -164,6 +172,8 @@ public partial class ExplorerQuickMenuWindow : Window
         _ = _frecency.RecordLaunchAsync(item.Path, item.Name, parent, isDir: true, kind: "folder");
     }
 
+    private void AnimateHide() => SurfaceAnimator.Exit(ShadowHost, Hide, toScale: 0.97, offsetY: -3);
+
     private void OnItemClick(object sender, MouseButtonEventArgs e)
     {
         _ = NavigateToSelectedAsync();
@@ -178,7 +188,7 @@ public partial class ExplorerQuickMenuWindow : Window
         }
         else if (e.Key == Key.Escape)
         {
-            Hide();
+            AnimateHide();
             e.Handled = true;
         }
     }

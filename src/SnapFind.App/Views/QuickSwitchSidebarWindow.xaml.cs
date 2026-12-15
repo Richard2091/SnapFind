@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using SnapFind.App.Behaviors;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
@@ -81,7 +82,9 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 
         if (!IsVisible)
         {
+            SurfaceAnimator.PrepareForShow(ShadowHost);
             Show();
+            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.985, offsetX: -12, offsetY: 0, origin: new Point(0, 0.5));
         }
 
         if (_hwnd != 0)

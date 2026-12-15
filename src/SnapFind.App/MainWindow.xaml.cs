@@ -3,8 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
 using SnapFind.App.Behaviors;
+using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Core.Settings;
@@ -232,8 +232,14 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
             _vm.QueryText = prefillQuery;
         }
 
-        PlaceLauncher();
-        Opacity = 0;
+        bool wasVisible = IsVisible;
+        if (!wasVisible)
+        {
+            PlaceLauncher();
+            SurfaceAnimator.PrepareForShow(LauncherCard);
+            ResultsSizer.SnapToContent();
+        }
+
         Show();
         DwmBackdropHelper.ForceActivateWindow(new WindowInteropHelper(this).Handle);
         Activate();
@@ -247,17 +253,16 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
             SearchBox.SelectAll();
         }
 
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        BeginAnimation(OpacityProperty, fade);
+        // Re-entering while the exit animation is still running simply reverses it.
+        SurfaceAnimator.Enter(LauncherCard, fromScale: wasVisible ? 0.99 : 0.97, offsetY: wasVisible ? -2 : -10);
     }
 
     private void HideLauncher()
     {
         _vm.CloseActionMenu();
-        Hide();
+        if (!IsVisible) return;
+
+        SurfaceAnimator.Exit(LauncherCard, Hide);
     }
 
     /// <summary>Remembered size and position when still on a connected screen; otherwise centered in the upper third.</summary>
@@ -321,6 +326,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     void IResizeGripHost.BeginGripResize(ResizeEdges edges)
     {
         _resizing = true;
+        ResultsSizer.IsSuspended = true;
         _resizeStartLeft = Left;
         _resizeStartWidth = ActualWidth;
         // Start from what is on screen so the edge tracks the cursor even when only a few results are shown.
@@ -360,6 +366,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         if (!_resizing) return;
 
         _resizing = false;
+        ResultsSizer.IsSuspended = false;
         ResultsList.ClearValue(MinHeightProperty);
         // A position is only pinned once the user has moved the window; until then it stays centered.
         SaveLayout(includePosition: _layoutStore?.Current.Launcher.Left is not null);
