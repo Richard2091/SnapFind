@@ -2,7 +2,9 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using SnapFind.Core.Frecency;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
+using SnapFind.Platform.Win32;
 
 namespace SnapFind.App.ViewModels;
 
@@ -11,9 +13,12 @@ public sealed class LauncherResultItemVm : INotifyPropertyChanged
     private ImageSource? _iconSource;
     private string _metadataText;
 
-    public LauncherResultItemVm(UnifiedSearchItem source)
+    public LauncherResultItemVm(UnifiedSearchItem source, ResultTypeRegistry? types = null)
     {
         Source = source;
+        ResultType badge = (types ?? ResultTypeRegistry.Default).Resolve(source);
+        BadgeKind = badge.Kind;
+        BadgeText = badge.Label;
         _metadataText = FormatDefaultBadge(source.SourceKind, source.IsDir);
     }
 
@@ -26,14 +31,8 @@ public sealed class LauncherResultItemVm : INotifyPropertyChanged
     public string SourceKind => Source.SourceKind;
     public bool IsFileSystemItem => FrecencyStore.IsLocalFileSystemPath(Source.ItemKey);
 
-    public string BadgeText => SourceKind switch
-    {
-        "calc" => "计算",
-        "system" => "命令",
-        "app" => "应用",
-        "folder" => "目录",
-        _ => string.Empty
-    };
+    public string BadgeKind { get; }
+    public string BadgeText { get; }
 
     public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
 
@@ -52,6 +51,30 @@ public sealed class LauncherResultItemVm : INotifyPropertyChanged
     }
 
     public bool HasRealIcon => _iconSource is not null;
+
+    internal IReadOnlyList<RunningApplicationInstance> Instances { get; private set; } = [];
+    public bool IsRunning => Instances.Count > 0;
+    public bool HasUnresponsiveInstance => Instances.Any(instance => instance.IsUnresponsive);
+    public string RunningLabel
+    {
+        get
+        {
+            if (!IsRunning) return string.Empty;
+            int unresponsive = Instances.Count(instance => instance.IsUnresponsive);
+            if (Instances.Count == 1) return unresponsive == 0 ? "运行中" : "运行中，窗口无响应";
+            string label = $"运行中，共 {Instances.Count} 个实例";
+            return unresponsive == 0 ? label : $"{label}，其中 {unresponsive} 个无响应";
+        }
+    }
+
+    internal void SetInstances(IReadOnlyList<RunningApplicationInstance> instances)
+    {
+        if (Instances.SequenceEqual(instances)) return;
+        Instances = instances;
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(HasUnresponsiveInstance));
+        OnPropertyChanged(nameof(RunningLabel));
+    }
 
     public string MetadataText
     {

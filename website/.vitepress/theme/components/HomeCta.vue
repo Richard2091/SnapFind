@@ -13,17 +13,17 @@ const { theme } = useData<SnapFindThemeConfig>()
         <img class="cta-logo sf-logo-light" :src="withBase('/logo-light.svg')" alt="" width="64" height="64" />
         <img class="cta-logo sf-logo-dark" :src="withBase('/logo-dark.svg')" alt="" width="64" height="64" />
         <h2 class="cta-title">按下 <kbd>Alt</kbd> + <kbd>Space</kbd>，从此不再翻文件夹</h2>
-        <p class="cta-lead">免费下载，安装后后台自动建立索引。喜欢的话，给仓库点个 Star 就是最好的支持。</p>
+        <p class="cta-lead">也可以在「常规与热键」录制自己习惯的组合键，离开输入框即保存。</p>
         <div class="cta-actions">
           <a class="sf-btn sf-btn-primary" :href="theme.releases" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.2H0zm7.3-1L16 0v7.5H7.3zM0 8.3h6.5v6.3L0 13.7zm7.3 0H16V16l-8.7-1.2z" /></svg>
-            下载 Windows 版
+            {{ theme.repo ? '查看可下载版本' : '查看安装说明' }}
           </a>
-          <a class="sf-btn sf-btn-ghost" :href="theme.repo" target="_blank" rel="noopener">
+          <a v-if="theme.repo" class="sf-btn sf-btn-ghost" :href="theme.repo" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="m8 .9 2.2 4.5 4.9.7-3.6 3.5.9 4.9L8 12.2l-4.4 2.3.9-4.9L.9 6.1l4.9-.7z" /></svg>
-            在 GitHub 上 Star
+            查看源码
           </a>
-          <a class="sf-btn sf-btn-ghost" :href="withBase('/guide/getting-started')">阅读文档</a>
+          <a class="sf-btn sf-btn-ghost" :href="withBase('/guide/config')">查看设置</a>
         </div>
       </div>
     </div>

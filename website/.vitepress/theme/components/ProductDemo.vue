@@ -15,22 +15,29 @@ const userPicked = ref(false)
 interface Scene {
   query: string
   items: MockItem[]
-  status: string
 }
 
 const emptyItems: MockItem[] = [
-  { kind: 'folder', title: 'Work', subtitle: 'D:\\Work', badge: '收藏' },
-  { kind: 'code', title: 'SnapFind.sln', subtitle: 'D:\\Projects\\SnapFind', badge: '最近', meta: '刚刚' },
-  { kind: 'folder', title: '设计稿', subtitle: 'D:\\设计稿', badge: '收藏' },
-  { kind: 'app', title: 'Visual Studio Code', subtitle: '应用', meta: '常用' }
+  { kind: 'folder', title: 'Work', subtitle: 'D:\\Work' },
+  { kind: 'code', title: 'SnapFind.sln', subtitle: 'D:\\Projects\\SnapFind', meta: '刚刚' },
+  { kind: 'folder', title: '设计稿', subtitle: 'D:\\设计稿' },
+  { kind: 'app', title: 'Visual Studio Code', subtitle: 'D:\\应用\\编辑器', running: true }
 ]
 
 const scenes: Scene[] = [
   {
-    query: 'zsjl',
-    status: '首字母 zsjl → 张三简历 · 1.6 ms',
+    query: '项目',
     items: [
-      { kind: 'doc', title: '张三简历.docx', marks: [[0, 4]], subtitle: 'D:\\Work\\人事\\2026 校招', badge: '拼音', meta: '2 天前' },
+      { kind: 'app', title: '项目编辑器', marks: [[0, 2]], subtitle: 'D:\\工具\\项目编辑器.exe', running: true },
+      { kind: 'folder', title: '项目资料', marks: [[0, 2]], subtitle: 'D:\\工作\\项目资料' },
+      { kind: 'video', title: '项目介绍.mp4', marks: [[0, 2]], subtitle: 'D:\\工作\\项目资料', meta: '昨天' },
+      { kind: 'doc', title: '项目计划.docx', marks: [[0, 2]], subtitle: 'D:\\工作\\项目资料', meta: '上周' }
+    ]
+  },
+  {
+    query: 'zsjl',
+    items: [
+      { kind: 'doc', title: '张三简历.docx', marks: [[0, 4]], subtitle: 'D:\\Work\\人事\\2026 校招', meta: '2 天前' },
       { kind: 'pdf', title: '张三简历（英文版）.pdf', marks: [[0, 4]], subtitle: 'D:\\Work\\人事\\2026 校招', meta: '上周' },
       { kind: 'xls', title: '掌上记录.xlsx', marks: [[0, 4]], subtitle: 'D:\\个人\\账本', meta: '3 月 2 日' },
       { kind: 'folder', title: '张三简历附件', marks: [[0, 4]], subtitle: 'D:\\Work\\人事\\2026 校招' }
@@ -38,16 +45,14 @@ const scenes: Scene[] = [
   },
   {
     query: 'chongqing yh',
-    status: '全拼 + 首字母混合 · 2.1 ms',
     items: [
-      { kind: 'xls', title: '重庆银行报表.xlsx', marks: [[0, 4]], subtitle: 'D:\\Work\\财务\\2026Q3', badge: '多音字', meta: '昨天' },
+      { kind: 'xls', title: '重庆银行报表.xlsx', marks: [[0, 4]], subtitle: 'D:\\Work\\财务\\2026Q3', meta: '昨天' },
       { kind: 'pdf', title: '重庆银行开户须知.pdf', marks: [[0, 4]], subtitle: 'D:\\下载', meta: '5 月 9 日' },
       { kind: 'folder', title: '重庆银行对账单', marks: [[0, 4]], subtitle: 'D:\\Work\\财务' }
     ]
   },
   {
     query: 'work\\合同 .pdf',
-    status: '路径片段 + 扩展名过滤 · 1.2 ms',
     items: [
       { kind: 'pdf', title: '采购合同-终版.pdf', marks: [[7, 11]], subtitle: 'D:\\Work\\法务\\合同', meta: '1.2 MB' },
       { kind: 'pdf', title: '办公室租赁合同 2026.pdf', marks: [[12, 16]], subtitle: 'D:\\Work\\法务\\合同', meta: '860 KB' },
@@ -56,14 +61,12 @@ const scenes: Scene[] = [
   },
   {
     query: '=1920*1080/4',
-    status: '内置计算器 · 回车复制结果',
-    items: [{ kind: 'calc', title: '518400', subtitle: '= 1920*1080/4 · 回车复制结果', badge: '计算' }]
+    items: [{ kind: 'calc', title: '518400', subtitle: '= 1920*1080/4 · 回车复制结果' }]
   },
   {
     query: '>diag',
-    status: '系统命令 · 自诊断',
     items: [
-      { kind: 'cmd', title: '>diag · 生成并复制系统自诊断报告', marks: [[0, 5]], subtitle: '查看 NTFS 卷状态、IPC 延迟、服务模式与运行摘要' }
+      { kind: 'cmd', title: '复制诊断报告', marks: [[0, 5]], subtitle: '查看索引状态、连接延迟和运行摘要' }
     ]
   }
 ]
@@ -71,7 +74,6 @@ const scenes: Scene[] = [
 const query = ref('')
 const items = shallowRef<MockItem[]>(emptyItems)
 const selected = ref(0)
-const status = ref('已就绪 · 索引服务已连接')
 
 // Quick Switch 动画状态
 const qsStep = ref(0)
@@ -98,7 +100,6 @@ async function playSearch(id: number) {
       await sleep(scene.query[0] === '=' || scene.query[0] === '>' ? 70 : 95)
     }
     items.value = scene.items
-    status.value = scene.status
     selected.value = 0
     await sleep(1100)
     if (id !== runId) return
@@ -112,7 +113,6 @@ async function playSearch(id: number) {
     if (id !== runId) return
     query.value = ''
     items.value = emptyItems
-    status.value = '已就绪 · 索引服务已连接'
     await sleep(500)
   }
 }
@@ -142,7 +142,7 @@ async function loop(id: number) {
 function showStatic() {
   query.value = scenes[0].query
   items.value = scenes[0].items
-  status.value = scenes[0].status
+
   selected.value = 0
   qsStep.value = 3
 }
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
         搜索 · 拼音秒出
       </button>
       <button role="tab" :aria-selected="tab === 'qs'" :class="{ on: tab === 'qs' }" @click="pick('qs')">
-        Quick Switch 侧边栏
+        文件对话框侧边栏
       </button>
     </div>
 
@@ -201,14 +201,14 @@ onBeforeUnmount(() => {
       <Transition name="swap" mode="out-in">
         <div v-if="tab === 'search'" key="search" class="stage-inner launcher">
           <div class="hotkey" aria-hidden="true"><kbd>Alt</kbd><span>+</span><kbd>Space</kbd><em>或连按两次 Ctrl 呼出</em></div>
-          <LauncherMock :vars="vars" :query="query" :items="items" :selected="selected" :status="status" />
+          <LauncherMock :vars="vars" :query="query" :items="items" :selected="selected" />
         </div>
         <div v-else key="qs" class="stage-inner">
           <QuickSwitchMock :vars="vars" :step="qsStep" />
         </div>
       </Transition>
     </div>
-    <p class="demo-note">交互演示 · 界面取自 SnapFind 默认主题，文件均为示例数据</p>
+    <p class="demo-note">交互演示 · 界面取自 SnapFind 默认主题，已启用最近使用，结果为示例数据</p>
   </div>
 </template>
 

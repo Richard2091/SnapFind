@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using SnapFind.Core.Search.Sorting;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.Core.Settings;
@@ -60,7 +61,7 @@ public sealed class AppSettingsStore : IDisposable
 
     private static readonly Field[] Fields =
     [
-        new(["general", "hotKey"], "呼出主搜索框的全局热键，如 \"Alt+Space\"、\"Ctrl+Space\"、\"Ctrl+Shift+Space\"、\"Alt+F\"",
+        new(["general", "hotKey"], "呼出主搜索框的全局快捷键，可在常规与热键页录制，如 \"Alt+Space\"、\"Ctrl+Shift+K\"",
             s => JsonValue.Create(s.HotKeyPreset),
             (s, e) => s with { HotKeyPreset = ReadString(e) },
             () => new JsonObject { ["type"] = "string", ["examples"] = new JsonArray("Alt+Space", "Ctrl+Space", "Ctrl+Shift+Space", "Alt+F") }),
@@ -84,6 +85,10 @@ public sealed class AppSettingsStore : IDisposable
             s => JsonValue.Create(s.EnableAnimations),
             (s, e) => s with { EnableAnimations = e.GetBoolean() },
             BooleanSchema),
+        new(["search", "disabledCommonTools"], "停用的常用工具标识，同一工具的多个别名共用一项",
+            s => StringArray(s.DisabledCommonTools),
+            (s, e) => s with { DisabledCommonTools = ReadStringArray(e) },
+            StringArraySchema),
         new(["search", "favoriteFolders"], "收藏目录：出现在 Quick Switch、资源管理器快捷菜单与空查询列表顶部",
             s => StringArray(s.FavoriteFolders),
             (s, e) => s with { FavoriteFolders = ReadStringArray(e) },
@@ -92,6 +97,10 @@ public sealed class AppSettingsStore : IDisposable
             s => JsonValue.Create(s.LauncherRecentCount),
             (s, e) => s with { LauncherRecentCount = ReadInt(e) },
             () => new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = AppSettings.MaxLauncherRecentCount }),
+        new(["search", "resultLimit"], $"快捷搜索最多显示的结果数，范围 {AppSettings.MinLauncherResultLimit}–{AppSettings.MaxLauncherResultLimit}",
+            s => JsonValue.Create(s.LauncherResultLimit),
+            (s, e) => s with { LauncherResultLimit = Math.Clamp(e.GetInt32(), AppSettings.MinLauncherResultLimit, AppSettings.MaxLauncherResultLimit) },
+            () => new JsonObject { ["type"] = "integer", ["minimum"] = AppSettings.MinLauncherResultLimit, ["maximum"] = AppSettings.MaxLauncherResultLimit }),
         new(["sorting", "categoryPriority"],
             "类型优先级：列出的类型按顺序排在最前，未列出的类型排在其后。可选 Application（应用程序）/ Folder（文件夹）/ File（全部文件）/ Document（文档）/ Image（图片）/ Video（视频）/ Audio（音频）/ Archive（压缩包）/ Executable（可执行程序）/ Code（代码与配置）",
             s => CategoryArray(s.Sorting.CategoryPriority),
@@ -153,7 +162,10 @@ public sealed class AppSettingsStore : IDisposable
     /// <summary>Raised when an externally saved settings.jsonc cannot be parsed; the current settings stay active.</summary>
     public event Action<string>? ExternalChangeFailed;
 
-    public AppSettings Load()
+    public AppSettings Load() => Load(registeredStartup: null);
+
+    /// <summary>仅启动时传入已核实的登录启动状态。未能核实时保留配置，外部热重载仍以文件为准。</summary>
+    public AppSettings Load(bool? registeredStartup)
     {
         lock (_ioLock)
         {
@@ -162,6 +174,7 @@ public sealed class AppSettingsStore : IDisposable
             if (!File.Exists(_settingsFilePath))
             {
                 AppSettings initial = TryReadLegacy(out bool migrated) ?? new AppSettings();
+                if (registeredStartup is bool enabled) initial = initial with { LaunchAtStartup = enabled };
                 initial = Normalize(initial);
                 TryWriteAtomic(BuildTemplate(initial));
                 if (migrated)
@@ -188,11 +201,38 @@ public sealed class AppSettingsStore : IDisposable
             if (TryParse(text, out AppSettings parsed, out string? error))
             {
                 LastLoadError = null;
+                if (registeredStartup is bool actual && actual != parsed.LaunchAtStartup)
+                {
+                    parsed = parsed with { LaunchAtStartup = actual };
+                    TrySyncStartup(text, actual);
+                }
+
                 return Normalize(parsed);
             }
 
             LastLoadError = error;
             return new AppSettings();
+        }
+    }
+
+    private void TrySyncStartup(string text, bool enabled)
+    {
+        try
+        {
+            // 无效的上级节点可能含用户数据，不能用新对象覆盖。
+            using var doc = JsonDocument.Parse(text, DocumentOptions);
+            if (doc.RootElement.TryGetProperty("general", out JsonElement section)
+                && section.ValueKind != JsonValueKind.Object) return;
+
+            string updated = JsoncPatcher.SetValue(text, ["general", "launchAtStartup"], JsonValue.Create(enabled));
+            if (string.Equals(text, ReadAllTextShared(_settingsFilePath), StringComparison.Ordinal))
+            {
+                WriteAtomic(updated);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // 读取后的修改、文件锁、只读目录不会阻止应用按系统实际状态显示。
         }
     }
 
@@ -301,6 +341,11 @@ public sealed class AppSettingsStore : IDisposable
                 return false;
             }
 
+            if (TryNavigate(doc.RootElement, ["search", "commonTools"], out var legacy) && legacy.ValueKind == JsonValueKind.False)
+            {
+                // An explicit disabledCommonTools list below takes precedence after the first individual change.
+                settings = settings with { DisabledCommonTools = CommonToolRegistry.BuiltIns.Select(tool => tool.Id).ToArray() };
+            }
             foreach (Field field in Fields)
             {
                 if (!TryNavigate(doc.RootElement, field.Path, out JsonElement el))
@@ -598,7 +643,9 @@ public sealed class AppSettingsStore : IDisposable
             HotKeyPreset = hotkey,
             FavoriteFolders = DistinctTrimmed(raw.FavoriteFolders),
             LauncherRecentCount = Math.Clamp(raw.LauncherRecentCount, 0, AppSettings.MaxLauncherRecentCount),
+            LauncherResultLimit = Math.Clamp(raw.LauncherResultLimit, AppSettings.MinLauncherResultLimit, AppSettings.MaxLauncherResultLimit),
             DisabledPlugins = DistinctTrimmed(raw.DisabledPlugins),
+            DisabledCommonTools = DistinctTrimmed(raw.DisabledCommonTools),
             PluginTriggerOverrides = overrides,
             Sorting = (raw.Sorting ?? new SortingSettings()).Normalize()
         };

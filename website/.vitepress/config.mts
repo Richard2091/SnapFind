@@ -2,23 +2,25 @@ import { defineConfigWithTheme, type DefaultTheme } from 'vitepress'
 
 /**
  * GitHub 仓库（owner/name）。在 GitHub Actions 中自动读取 GITHUB_REPOSITORY；
- * 本地构建时可用环境变量 SNAPFIND_REPO 覆盖，否则使用下面的占位值。
+ * 本地构建时可用环境变量 SNAPFIND_REPO 覆盖，未配置时仅链接站内安装说明。
  */
-const repoSlug = process.env.SNAPFIND_REPO ?? process.env.GITHUB_REPOSITORY ?? 'snapfind/snapfind'
-const [repoOwner] = repoSlug.split('/')
-const repoUrl = `https://github.com/${repoSlug}`
+const repoSlug = [process.env.SNAPFIND_REPO, process.env.GITHUB_REPOSITORY]
+  .map(value => value?.trim())
+  .find(value => value && /^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(value)) || ''
+const [repoOwner, repoName] = repoSlug.split('/')
+const repoUrl = repoSlug ? `https://github.com/${repoSlug}` : ''
 
 /**
- * 部署路径：GitHub Pages 项目站默认挂在 /snapfind/ 下。
+ * 项目站路径保留仓库名的大小写，本地未配置仓库时使用 /snapfind/。
  * 绑定独立域名时改为 base: '/'，并在 website/public/ 中放入 CNAME 文件。
  */
-const base = '/snapfind/'
-const siteUrl = `https://${repoOwner.toLowerCase()}.github.io${base}`
+const base = repoName ? `/${repoName}/` : '/snapfind/'
+const siteUrl = repoUrl ? `https://${repoOwner.toLowerCase()}.github.io${base}` : base
 
 const title = 'SnapFind'
-const tagline = '免费开源的 Windows 毫秒级搜索与效率启动器'
+const tagline = '免费的 Windows 文件搜索与应用启动器'
 const description =
-  'SnapFind：免费开源的 Windows 效率启动器。双进程架构不卡死资源管理器，200 万文件毫秒直达，原生中文拼音，无 DLL 注入的 Quick Switch，Listary 的现代替代。'
+  '使用 SnapFind 按文件名、拼音或首字母搜索文件和应用，在结果旁预览图片、文本和视频缩略图，或从文件对话框跳转到常用目录。'
 
 export interface SnapFindThemeConfig extends DefaultTheme.Config {
   /** GitHub 仓库地址 */
@@ -35,7 +37,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
   base,
   cleanUrls: true,
   lastUpdated: true,
-  sitemap: { hostname: siteUrl },
+  sitemap: repoUrl ? { hostname: siteUrl } : undefined,
 
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }],
@@ -47,11 +49,11 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
     ['meta', { property: 'og:title', content: `${title} · ${tagline}` }],
     ['meta', { property: 'og:description', content: description }],
     ['meta', { property: 'og:url', content: siteUrl }],
-    ['meta', { property: 'og:image', content: `${siteUrl}og-image.png` }],
-    ['meta', { property: 'og:image:width', content: '1200' }],
-    ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:image', content: `${siteUrl}og-image.png` }]
+    ['meta', { property: 'og:image', content: `${siteUrl}share-icon.png` }],
+    ['meta', { property: 'og:image:width', content: '192' }],
+    ['meta', { property: 'og:image:height', content: '192' }],
+    ['meta', { name: 'twitter:card', content: 'summary' }],
+    ['meta', { name: 'twitter:image', content: `${siteUrl}share-icon.png` }]
   ],
 
   markdown: {
@@ -67,7 +69,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
 
   themeConfig: {
     repo: repoUrl,
-    releases: `${repoUrl}/releases/latest`,
+    releases: repoUrl ? `${repoUrl}/releases` : `${base}guide/getting-started`,
 
     logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'SnapFind' },
     siteTitle: 'SnapFind',
@@ -76,7 +78,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
       { text: '首页', link: '/' },
       { text: '文档', link: '/guide/getting-started', activeMatch: '^/guide/' },
       { text: '更新日志', link: '/changelog' },
-      { text: 'GitHub', link: repoUrl }
+      ...(repoUrl ? [{ text: '源码仓库', link: repoUrl }] : [])
     ],
 
     sidebar: {
@@ -85,14 +87,14 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
           text: '快速上手',
           items: [
             { text: '安装与首次使用', link: '/guide/getting-started' },
-            { text: 'Quick Switch 与资源管理器增强', link: '/guide/quick-switch' },
-            { text: '搜索语法与排序', link: '/guide/search-syntax' }
+            { text: '文件对话框与资源管理器', link: '/guide/quick-switch' },
+            { text: '搜索、预览与常用工具', link: '/guide/search-syntax' }
           ]
         },
         {
           text: '极客与扩展',
           items: [
-            { text: '配置文件 settings.jsonc', link: '/guide/config' },
+            { text: '配置文件', link: '/guide/config' },
             { text: '主题与外观', link: '/guide/themes' },
             { text: '插件开发', link: '/guide/plugins' }
           ]
@@ -100,11 +102,11 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
       ]
     },
 
-    socialLinks: [{ icon: 'github', link: repoUrl, ariaLabel: 'GitHub 仓库' }],
+    socialLinks: repoUrl ? [{ icon: 'github', link: repoUrl, ariaLabel: '源码仓库' }] : [],
 
     footer: {
       //   让分隔点跟随前文，窄屏换行时不会出现在行首
-      message: '免费开源的 Windows 效率启动器 · 文档由 VitePress 驱动',
+      message: '免费的 Windows 文件搜索与应用启动器 · 文档由 VitePress 驱动',
       copyright: `Copyright © ${new Date().getFullYear()} SnapFind`
     },
 
@@ -114,10 +116,10 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
       text: '最后更新',
       formatOptions: { dateStyle: 'medium', timeStyle: 'short' }
     },
-    editLink: {
+    editLink: repoUrl ? {
       pattern: `${repoUrl}/edit/main/website/:path`,
-      text: '在 GitHub 上编辑此页'
-    },
+      text: '编辑此页'
+    } : undefined,
     notFound: {
       title: '页面不存在',
       quote: '你要找的页面可能已被移动或删除。试试顶部搜索，或回到首页。',
@@ -179,7 +181,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
               navigateUpKeyAriaLabel: '上方向键',
               navigateDownKeyAriaLabel: '下方向键',
               closeText: '关闭',
-              closeKeyAriaLabel: 'Esc'
+              closeKeyAriaLabel: '退出键'
             }
           }
         }

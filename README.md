@@ -1,19 +1,51 @@
 # SnapFind
 
-开源级 Windows 秒级全盘检索与效率启动工具（基于 .NET 10 + WPF），旨在彻底替代 Listary（解决收费、V6 假死卡顿、V7 变重及兼容性问题）。
+[项目官网](https://richard2091.github.io/SnapFind/) · [快速开始](https://richard2091.github.io/SnapFind/guide/getting-started) · [构建与打包](#构建与打包)
 
-## 核心特性（P0 MVP）
+SnapFind 是面向 Windows 10、Windows 11 的文件搜索与应用启动器。当前源码版本为 **0.9.1**，安装包目标为 **64 位 Windows（x64）**。版本号由 [Directory.Build.props](Directory.Build.props) 统一管理。
 
-- **双进程防卡死架构**：极简提权后台索引服务（`SnapFind.Service`，支持 Windows Service 与 `--standalone` 便携模式）+ 普通权限 UI 主进程（`SnapFind.App`），全双工 Named Pipe 最小权限 ACL（`--standalone` 仅授权当前用户 SID，Service 校验客户端 Token 并拦截 Low IL / AppContainer 与 `reindex` 频控），渐进式分批上屏、四重硬超时熔断与内置 `>diag` 自诊断。
-- **自研 NTFS 毫秒级引擎**：基于 `FSCTL_ENUM_USN_DATA` 初扫 + `FSCTL_READ_USN_JOURNAL` 实时增量监听，纯值类型 `FileNode` + 扁平 UTF-8 字节池（`Utf8NameArena`，200 万文件约 160–180 MB < 200 MB、零 Gen2 GC 扫描），二进制快照 + USN 增量追平（冷启 < 200 ms），Top-50 懒加载大小/修改时间，原生支持中文全拼、拼音首字母与并行 Frecency 融合排序。
-- **无 DLL 注入 Quick Switch**：右侧贴靠侧边栏（`PerMonitorV2` DPI + `DWMWA_EXTENDED_FRAME_BOUNDS` 精准贴边）、Win11 多标签精准活动 Tab 识别（`ShellTabWindowClass`）、三级降级目录跳转（保留原文件名、不污染剪贴板）、`Ctrl+G` 同步资源管理器路径，管理员弹窗受 UIPI 保护时自动降级复制路径。
-- **资源管理器增强**：独立浮窗默认英文直输 + 内置拼音秒出（彻底根治首键吞噬 IME 竞态与候选框飞走，支持手动切中文并响应 `PreviewTextInputUpdate`），基于 UIA `ElementFromPoint` 的精准空白处双击快捷菜单。
-- **四套内置主题与 JSON 定制**：内置 `Win10` / `Win11` / `Win 毛玻璃` / `液态玻璃 (Liquid Glass)`，采用原生 DWM 硬件毛玻璃底座与系统圆角（含 Win10 拖动防掉帧降级），自动适配系统版本与深浅色；支持 `theme.json` 崩溃隔离热重载（`override.xaml` 深度模板覆盖规划至 **v1.1**）。
-- **双模式插件与 JSONC 配置**：C# DLL（`AssemblyLoadContext` + `IAsyncDisposable`）+ 前缀触发极客脚本（P0 支持 `oneshot` 模式，强制 `trigger`、UTF-8 编码与异步排空 `stderr`；常驻 `persistent` NDJSON 与热卸载规划至 **v1.1**）；保留注释的 `settings.jsonc` + 自动生成 JSON Schema。
+## 开始使用
 
-## 设计规格文档（`docs/`）
+[版本发布页](https://github.com/Richard2091/SnapFind/releases)尚无安装包时，可按[构建与打包](#构建与打包)在本地生成安装包。
 
-以下文档可直接交给本地 AI 编程助手（如 Antigravity）按里程碑逐步落地实现：
+运行 `SnapFind-Setup-0.9.1-x64.exe`，按中文向导选择安装位置和选项。登录后在托盘启动主程序与开机运行文件索引服务可以分别设置。更新安装会关闭正在运行的主程序并暂停索引。具体步骤见[快速开始](website/guide/getting-started.md)。
+
+按 `Alt+空格` 或连按两次 `Ctrl` 唤醒搜索框。输入文件名、拼音或首字母，按回车打开选中项。输入 `>settings` 打开偏好设置。
+
+- **快捷搜索**支持按类型和多条规则排序。每批结果合并、去重、排序后显示前 1 至 50 项，默认上限为 50。空查询默认不列出最近记录。
+- **快捷动作**可通过右键或 `Tab` 打开。支持部分本地图片、文本、代码和视频静态预览。应用名后的小点表示运行状态，选择结束进程时会先确认具体实例。
+- **常用工具**可逐项启用。输入 `cmd`、`powershell`、`hosts` 等完整别名，或输入 `>` 查看命令。插件也可以[登记自己的工具](samples/plugins/guid/plugin.json)。
+- **目录切换**为打开和保存对话框提供侧栏。资源管理器中可直接打字搜索，双击空白处打开快捷菜单。
+- **个性化**支持录制呼出快捷键，内置曜石蓝、柔和云母、经典磨砂和液态玻璃四套主题。可编辑带注释的 `settings.jsonc`，并通过主题文件和插件扩展功能。
+
+[搜索语法](website/guide/search-syntax.md) · [目录切换](website/guide/quick-switch.md) · [配置文件](website/guide/config.md) · [主题](website/guide/themes.md) · [插件开发](website/guide/plugins.md)
+
+## 文件索引
+
+主程序 `SnapFind.App.exe` 以普通用户权限运行。后台 `SnapFind.Service.exe` 负责扫描就绪的本地固定 NTFS 卷、保存快照并监听文件变更。两者通过命名管道通信。
+
+安装向导可注册系统服务 `SnapFindService`。没有共享索引可连接时，主程序会尝试已注册的备用计划任务，仍无法连接时请求管理员授权启动独立索引进程。取消授权仍可使用应用搜索、计算器及内置命令。输入 `>diag` 可复制诊断报告。
+
+## 构建与打包
+
+在 64 位 Windows 上安装 .NET 10 SDK。以下命令从仓库根目录运行，构建与测试文件保存在独立目录中。
+
+```powershell
+dotnet build SnapFind.sln -c Release --artifacts-path .\artifacts\dev
+dotnet test SnapFind.sln -c Release --artifacts-path .\artifacts\dev --no-build -m:1 -- xUnit.ParallelizeTestCollections=false
+```
+
+生成安装包还需要 PowerShell 7.2 或更高版本，以及支持动态深浅色向导的 Inno Setup 6。本地预演使用 6.7.3。打包脚本会重新构建、逐项目测试并发布，允许直接执行。
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-installer.ps1
+```
+
+成功后可在 `artifacts\installer\` 找到安装包及同名的 `.exe.json` 校验清单。主程序和索引进程合并在 `artifacts\publish\win-x64\`，服务单独发布在 `artifacts\publish\service-win-x64\`。脚本仅生成本地产物。打包、来源核验及便携模式说明见[本地发布与验证](docs/release.md)。
+
+## 设计规格与历史规划
+
+以下文档保留原始设计目标和里程碑。当前交付范围以版本配置、发布脚本和[快速开始](website/guide/getting-started.md)为准。
 
 1. [`docs/architecture.md`](docs/architecture.md) — Solution 工程拆分、`Directory.Build.props` 基线、双进程与安全边界、Named Pipe 协议、渐进式召回与 `>diag` 自诊断、M0–M5 与 v1.1 路线图。
 2. [`docs/engine.md`](docs/engine.md) — 零引用 `FileNode` + `Utf8NameArena`、NTFS 初扫（根目录注入/排除继承/幂等重放）、二进制快照 + USN 追平、按需轻量拼音索引、并发最小堆检索与 `scopePath` 剪枝。
@@ -21,7 +53,7 @@
 4. [`docs/ui-and-extensibility.md`](docs/ui-and-extensibility.md) — 四套内置主题 DWM 合成与 Win10 拖动优化、`theme.json` 崩溃隔离热重载（v1.1 含 `override.xaml`）、C#/脚本插件协议、保留注释的 `settings.jsonc`。
 5. [`docs/website.md`](docs/website.md) — VitePress 官网与在线文档站架构、信息布局、视觉要求及 GitHub Pages 自动部署规格。
 
-## 开发里程碑
+### 原始开发里程碑
 
 - **M0**：`Directory.Build.props` AOT 基线、Solution 骨架与 `--standalone` Named Pipe 通信闭环
 - **M1**：NTFS USN 索引引擎、二进制快照追平、中文拼音检索与渐进式基础 Launcher
@@ -44,6 +76,6 @@ npm run docs:preview    # 本地预览生产构建结果
 ```
 
 - **目录**：首页组件位于 `website/.vitepress/theme/components/`；文档页面位于 `website/guide/`；更新日志为 `website/changelog.md`；站点配置（导航、侧边栏、本地中文搜索）为 `website/.vitepress/config.mts`。
-- **自动部署**：推送到 `main` 且改动涉及 `website/**` 时，[`.github/workflows/deploy-docs.yml`](.github/workflows/deploy-docs.yml) 会自动构建并发布到 GitHub Pages；也可在 Actions 页手动触发。首次使用需在仓库 **Settings → Pages → Source** 中选择 **GitHub Actions**。
-- **站点路径**：默认 `base: '/snapfind/'`，对应 `https://<owner>.github.io/snapfind/`。若仓库名不同，请同步修改 `config.mts` 中的 `base`；若使用自定义域名，请把 `base` 改为 `'/'` 并新增 `website/public/CNAME`。
-- **仓库链接**：导航栏、下载按钮与“编辑此页”链接中的 GitHub 地址依次取自环境变量 `SNAPFIND_REPO`（形如 `owner/name`）、Actions 自带的 `GITHUB_REPOSITORY`，最后回退到占位值 `snapfind/snapfind`。
+- **自动部署**：推送到 `main` 且改动涉及 `website/**` 时，[`.github/workflows/deploy-docs.yml`](.github/workflows/deploy-docs.yml) 会自动构建并发布到 GitHub Pages；也可在 Actions 页手动触发。首次使用时，在仓库设置的页面发布选项里将来源设为仓库工作流。
+- **站点路径**随仓库名自动生成并保留大小写。本站发布到 [https://richard2091.github.io/SnapFind/](https://richard2091.github.io/SnapFind/)。本地未配置仓库时默认使用 `/snapfind/`。若使用自定义域名，请把 `base` 改为 `'/'` 并新增 `website/public/CNAME`。
+- **仓库链接**优先使用环境变量 `SNAPFIND_REPO`（格式为 `owner/name`），其次使用工作流提供的 `GITHUB_REPOSITORY`。配置后下载入口指向版本发布列表。两者都未配置时，下载入口回到站内安装与本地构建说明。

@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SnapFind.Core.Themes;
@@ -253,6 +255,19 @@ public sealed class ThemeManager : IDisposable
                 resolvedIsDark ? ApplicationTheme.Dark : ApplicationTheme.Light,
                 WindowBackdropType.None,
                 updateAccent: false);
+
+            // Wpf.Ui resets both the window brush and the native clear color on a theme change.
+            // Keep the margins of layered windows transparent, including hidden tray windows.
+            foreach (Window window in app.Windows)
+            {
+                if (!window.AllowsTransparency) continue;
+
+                window.Background = Brushes.Transparent;
+                if (PresentationSource.FromVisual(window)?.CompositionTarget is HwndTarget target)
+                {
+                    target.BackgroundColor = Colors.Transparent;
+                }
+            }
 
             // One indexed replacement = one resource invalidation pass (no frame without theme brushes).
             var merged = app.Resources.MergedDictionaries;

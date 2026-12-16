@@ -6,7 +6,8 @@ namespace SnapFind.Core.Plugins;
 public enum PluginKind
 {
     Dll = 0,
-    Script = 1
+    Script = 1,
+    FileTypes = 2
 }
 
 public sealed class PluginManifestException(string message) : Exception(message);
@@ -38,6 +39,8 @@ public sealed partial record PluginManifest
     public Version Version { get; init; } = new(1, 0, 0);
     public PluginKind Kind { get; init; }
     public int Priority { get; init; }
+    internal JsonElement? FileTypes { get; init; }
+    internal JsonElement? Tools { get; init; }
 
     // DLL plugins
     public string? AssemblyFile { get; init; }
@@ -142,9 +145,21 @@ public sealed partial record PluginManifest
             {
                 "DLL" => PluginKind.Dll,
                 "SCRIPT" => PluginKind.Script,
+                "FILETYPES" => PluginKind.FileTypes,
                 null => command is null ? PluginKind.Dll : PluginKind.Script,
-                _ => throw new PluginManifestException($"未知插件类型 \"{type}\"（可选 dll / script）")
+                _ => throw new PluginManifestException($"未知插件类型 \"{type}\"（可选 dll / script / fileTypes）")
             };
+
+            JsonElement? fileTypes = root.TryGetProperty("fileTypes", out JsonElement rules) ? rules.Clone() : null;
+            JsonElement? tools = root.TryGetProperty("tools", out JsonElement definitions) ? definitions.Clone() : null;
+            if (kind == PluginKind.FileTypes)
+            {
+                return new PluginManifest
+                {
+                    Id = id, Name = name, Directory = pluginDirectory,
+                    Version = version, Kind = kind, FileTypes = fileTypes
+                };
+            }
 
             if (kind == PluginKind.Dll)
             {
@@ -158,6 +173,8 @@ public sealed partial record PluginManifest
                     Version = version,
                     Priority = priority,
                     Kind = PluginKind.Dll,
+                    Tools = tools,
+                    FileTypes = fileTypes,
                     AssemblyFile = assemblyFile
                 };
             }
@@ -215,6 +232,8 @@ public sealed partial record PluginManifest
                 Version = version,
                 Priority = priority,
                 Kind = PluginKind.Script,
+                Tools = tools,
+                FileTypes = fileTypes,
                 Trigger = trigger,
                 Mode = "oneshot",
                 Command = command,

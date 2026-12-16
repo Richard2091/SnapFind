@@ -1,87 +1,159 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param()
+
 $ErrorActionPreference = 'Stop'
-
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$artifacts = Join-Path $repoRoot 'artifacts'
+$stage = Join-Path $artifacts ("staging-" + [guid]::NewGuid().ToString('N'))
+$lock = $null
+
+function Get-BuildInputHash {
+    # Include uncommitted and new sources. A commit ID alone cannot identify a local build.
+    $files = Get-ChildItem -LiteralPath 'src','tests','samples','installer' -File -Recurse -Force |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|TestResults|__pycache__)[\\/]' }
+    $files += Get-Item -LiteralPath 'SnapFind.sln','Directory.Build.props',$PSCommandPath
+    $lines = foreach ($file in ($files | Sort-Object FullName)) {
+        $name = [IO.Path]::GetRelativePath($repoRoot, $file.FullName).Replace('\','/')
+        "$name $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)"
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join [char]10))
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
+function Invoke-DotnetBuildStep {
+    & dotnet @args
+    if ($LASTEXITCODE -ne 0) { throw "构建步骤失败，退出代码 $LASTEXITCODE" }
+}
+
 Push-Location $repoRoot
-
 try {
-    Write-Host '==> 1. Stopping running SnapFind processes if any...'
-    Stop-Process -Name SnapFind.App -Force -ErrorAction SilentlyContinue
-    Stop-Process -Name SnapFind.Service -Force -ErrorAction SilentlyContinue
+    $iscc = @(
+        (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+        'C:\Program Files\Inno Setup 6\ISCC.exe'
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    if (!$iscc) { throw '未找到安装程序编译器，请先安装 Inno Setup 6。' }
 
-    Write-Host '==> 2. Running Release build & full test suite...'
-    dotnet build SnapFind.sln -c Release --no-restore
-    if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $LASTEXITCODE" }
-
-    dotnet test SnapFind.sln -c Release --no-build
-    if ($LASTEXITCODE -ne 0) { throw "Release test suite failed with exit code $LASTEXITCODE" }
-
-    $publishAppDir = Join-Path $repoRoot 'artifacts\publish\win-x64'
-    $publishSvcDir = Join-Path $repoRoot 'artifacts\publish\service-win-x64'
-    $installerDir = Join-Path $repoRoot 'artifacts\installer'
-
-    if (Test-Path $publishAppDir) { Remove-Item $publishAppDir -Recurse -Force }
-    if (Test-Path $publishSvcDir) { Remove-Item $publishSvcDir -Recurse -Force }
-    New-Item -ItemType Directory -Path $installerDir -Force | Out-Null
-
-    Write-Host '==> 3. Publishing SnapFind.App (win-x64 self-contained ReadyToRun)...'
-    dotnet publish src\SnapFind.App\SnapFind.App.csproj `
-        -c Release `
-        -r win-x64 `
-        --self-contained true `
-        -p:PublishReadyToRun=true `
-        -p:DebugType=none `
-        -p:DebugSymbols=false `
-        -o $publishAppDir
-    if ($LASTEXITCODE -ne 0) { throw "SnapFind.App publish failed with exit code $LASTEXITCODE" }
-
-    Write-Host '==> 4. Publishing SnapFind.Service (win-x64 self-contained ReadyToRun)...'
-    dotnet publish src\SnapFind.Service\SnapFind.Service.csproj `
-        -c Release `
-        -r win-x64 `
-        --self-contained true `
-        -p:PublishReadyToRun=true `
-        -p:DebugType=none `
-        -p:DebugSymbols=false `
-        -o $publishSvcDir
-    if ($LASTEXITCODE -ne 0) { throw "SnapFind.Service publish failed with exit code $LASTEXITCODE" }
-
-    Write-Host '==> 5. Merging SnapFind.Service artifacts into shared publish folder...'
-    Get-ChildItem -Path $publishSvcDir -File | ForEach-Object {
-        $dest = Join-Path $publishAppDir $_.Name
-        if (-not (Test-Path $dest)) {
-            Copy-Item -Path $_.FullName -Destination $dest -Force
+    $version = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw -Encoding utf8)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '请检查项目版本号。' }
+    $digest = Get-BuildInputHash
+    $revision = if (Get-Command git -ErrorAction SilentlyContinue) { git rev-parse --verify HEAD 2>$null }
+    $buildId = if ($revision) { "$revision.$($digest.Substring(0,16))" } else { $digest.Substring(0,16) }
+    $productVersion = "$version+$buildId"
+    $publishRoot = Join-Path $stage 'publish'
+    $app = Join-Path $publishRoot 'win-x64'
+    $service = Join-Path $publishRoot 'service-win-x64'
+    $setupDir = Join-Path $stage 'installer'
+    $setupName = "SnapFind-Setup-$version-x64.exe"
+    $setup = Join-Path $setupDir $setupName
+    $output = Join-Path $stage 'build'
+    foreach ($dir in @($artifacts, "$artifacts\publish", "$artifacts\installer", "$artifacts\archive")) {
+        if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "为防止写入其他目录，停止处理重定向路径 $dir"
         }
     }
+    New-Item -ItemType Directory -Path $setupDir -Force | Out-Null
+    $lock = [IO.FileStream]::new((Join-Path $artifacts '.release.lock'), [IO.FileMode]::OpenOrCreate,
+        [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 
-    # Remove debug symbols if any leaked from dependencies
-    Get-ChildItem -Path $publishAppDir -Filter '*.pdb' -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
-
-    Write-Host '==> 6. Locating Inno Setup 6 compiler (ISCC.exe)...'
-    $isccCandidates = @(
-        (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
-        'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
-        'C:\Program Files\Inno Setup 6\ISCC.exe'
-    ) | Where-Object { $_ -and (Test-Path $_) }
-
-    $isccPath = $isccCandidates | Select-Object -First 1
-    if (-not $isccPath) {
-        throw 'ISCC.exe (Inno Setup 6) not found. Please install Inno Setup 6 first.'
+    Write-Host "开始构建和测试 $productVersion"
+    $common = @('-c','Release','--artifacts-path',$output,"-p:InformationalVersion=$productVersion",'-p:IncludeSourceRevisionInInformationalVersion=false')
+    Invoke-DotnetBuildStep build SnapFind.sln @common
+    # Run test projects sequentially so the latency benchmark does not compete with other test hosts.
+    $testProjects = Get-ChildItem -Path 'tests\*\*.Tests.csproj' -File
+    if (!$testProjects) { throw '未找到测试项目。' }
+    foreach ($project in $testProjects) {
+        $report = "$($project.BaseName).trx"
+        Invoke-DotnetBuildStep test $project.FullName @common --no-build --logger "trx;LogFileName=$report" --results-directory "$stage\TestResults" '--' 'xUnit.ParallelizeTestCollections=false'
+        $result = [xml](Get-Content -LiteralPath "$stage\TestResults\$report" -Raw -Encoding utf8)
+        if ([int]$result.TestRun.ResultSummary.Counters.passed -lt 1) { throw "未运行测试 $($project.BaseName)" }
     }
 
-    Write-Host "    Using ISCC: $isccPath"
-    $issPath = Join-Path $repoRoot 'installer\SnapFind.iss'
-    & $isccPath $issPath
-    if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-
-    $setupExe = Join-Path $installerDir 'SnapFind-Setup-0.9.0-x64.exe'
-    if (-not (Test-Path $setupExe)) {
-        throw "Expected installer was not produced: $setupExe"
+    Write-Host '正在发布主程序和索引服务'
+    $runtime = @('-r','win-x64','--self-contained','true','-p:PublishReadyToRun=true','-p:DebugType=none','-p:DebugSymbols=false')
+    Invoke-DotnetBuildStep publish src\SnapFind.App\SnapFind.App.csproj @common @runtime -o $app
+    Invoke-DotnetBuildStep publish src\SnapFind.Service\SnapFind.Service.csproj @common @runtime -o $service
+    foreach ($file in (Get-ChildItem -LiteralPath $service -File -Recurse)) {
+        $dest = Join-Path $app ([IO.Path]::GetRelativePath($service,$file.FullName))
+        if (!(Test-Path -LiteralPath $dest)) {
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $dest
+        }
+    }
+    Get-ChildItem -LiteralPath $app -File -Filter '*.pdb' -Recurse | Remove-Item -Force
+    $payload = [ordered]@{}
+    foreach ($name in 'SnapFind.App.exe','SnapFind.Service.exe','SnapFind.App.dll','SnapFind.Platform.Win32.dll','SnapFind.Service.dll','SnapFind.Core.dll','SnapFind.Engine.dll','SnapFind.Protocol.dll') {
+        if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { throw "发布文件缺失 $name" }
+    }
+    foreach ($file in (Get-ChildItem -LiteralPath $app -File -Filter 'SnapFind.*' | Where-Object { $_.Extension -in '.dll','.exe' })) {
+        if ($file.VersionInfo.ProductVersion -ne $productVersion) { throw "发布文件版本不一致 $($file.Name)" }
+        $payload[$file.Name] = (Get-FileHash -LiteralPath $file.FullName).Hash
     }
 
-    $sizeMb = [Math]::Round((Get-Item $setupExe).Length / 1MB, 2)
-    Write-Host "==> SUCCESS: Installer created at $setupExe ($sizeMb MB)"
+    Write-Host '正在生成中文安装包'
+    & $iscc '/Q' "/DMyAppVersion=$version" "/DMyPublishDir=$app" "/O$setupDir" "$repoRoot\installer\SnapFind.iss"
+    if ($LASTEXITCODE -ne 0) { throw "安装包编译失败，退出代码 $LASTEXITCODE" }
+    # Inno Setup pads version resources with trailing spaces.
+    if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion.Trim() -ne $version) { throw '安装包版本与项目不一致。' }
+    if ((Get-BuildInputHash) -ne $digest) { throw '构建期间源码发生变更，请重新运行打包脚本。' }
+    $manifest = [ordered]@{
+        version = $version
+        revision = $revision
+        sourceSha256 = $digest
+        productVersion = $productVersion
+        payloadSha256 = $payload
+        installer = $setupName
+        installerSha256 = (Get-FileHash -LiteralPath $setup).Hash
+    }
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath "$setup.json" -Encoding utf8
+
+    # Keep existing files available until the compiler and all checks have succeeded.
+    $backup = Join-Path "$artifacts\archive" ("build-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    $target = Join-Path $artifacts 'installer'
+    New-Item -ItemType Directory -Path $target,$backup -Force | Out-Null
+    $replaced = @()
+    $promoted = @()
+    $newFiles = @('publish\win-x64','publish\service-win-x64','TestResults',"installer\$setupName.json","installer\$setupName")
+    $oldFiles = Get-ChildItem -LiteralPath $target -File | Where-Object {
+        $_.Name -match '^SnapFind-Setup-\d+\.\d+\.\d+-x64\.exe(\.json)?$' -and "installer\$($_.Name)" -notin $newFiles
+    } | ForEach-Object { "installer\$($_.Name)" }
+    try {
+        foreach ($name in ($newFiles + @($oldFiles))) {
+            if (!$name) { continue }
+            $dest = Join-Path $artifacts $name
+            $old = Join-Path $backup $name
+            $source = Join-Path $stage $name
+            if ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                throw "目标路径被重定向 $dest"
+            }
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
+            if (Test-Path -LiteralPath $dest) {
+                [IO.Directory]::CreateDirectory((Split-Path -Parent $old)) | Out-Null
+                Move-Item -LiteralPath $dest -Destination $old
+                $replaced += $name
+            }
+            if ($name -in $newFiles) {
+                Move-Item -LiteralPath $source -Destination $dest
+                $promoted += $name
+            }
+        }
+    }
+    catch {
+        foreach ($name in $promoted) { Move-Item -LiteralPath (Join-Path $artifacts $name) -Destination (Join-Path $stage $name) }
+        foreach ($name in $replaced) { Move-Item -LiteralPath (Join-Path $backup $name) -Destination (Join-Path $artifacts $name) }
+        throw
+    }
+    Write-Host "已生成 $target\$setupName"
+    Write-Host "安装包校验值 $($manifest.installerSha256)"
 }
 finally {
+    if ($lock) { $lock.Dispose() }
+    if ((Test-Path -LiteralPath $stage) -and (Resolve-Path -LiteralPath $stage).Path -eq $stage -and
+        (Split-Path -Parent $stage) -eq $artifacts -and (Split-Path -Leaf $stage) -match '^staging-[0-9a-f]{32}$' -and
+        !((Get-Item -LiteralPath $stage -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
     Pop-Location
 }

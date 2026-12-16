@@ -13,6 +13,43 @@ namespace SnapFind.Core.Tests;
 
 public sealed class SearchOrchestratorTests
 {
+    private sealed class RankedPlugin(bool triggered) : ISnapFindPlugin
+    {
+        public PluginMetadata Metadata { get; } = new("test.ranked", "排序测试", new Version(1, 0), triggered ? ["items"] : []);
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<SearchResultItem>> QueryAsync(SearchQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SearchResultItem>>(
+                [new("one", "较低", "", 1), new("ONE", "同项更新", "", 2), new("two", "最高", "", 9999),
+                 new("three", "第二", "", 8888)]);
+        public Task<IReadOnlyList<ContextAction>> GetActionsAsync(SearchResultItem item, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<ContextAction>>([]);
+        public Task ExecuteAsync(SearchResultItem item, ContextAction? action, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResultLimit_AppliesAfterDedupAndSorting_IncludingPluginBatches(bool triggered)
+    {
+        await using var history = new FrecencyStore(":memory:");
+        await using var plugin = new RankedPlugin(triggered);
+        var search = new SearchOrchestrator(history, null, [], [plugin]) { LauncherResultLimit = 2 };
+        var batches = new List<SearchBatchResult>();
+        await search.SearchProgressiveAsync("items test", batches.Add, CancellationToken.None);
+        Assert.All(batches, b => Assert.InRange(b.Items.Count, 0, 2));
+        Assert.Equal(["two", "three"], batches[^1].Items.Select(item => item.ItemKey));
+        search.LauncherResultLimit = 99;
+        Assert.Equal(50, search.LauncherResultLimit);
+        await search.SearchProgressiveAsync("items test", batches.Add, CancellationToken.None);
+        Assert.Equal(3, batches[^1].Items.Count);
+        search.LauncherResultLimit = 0;
+        Assert.Equal(1, search.LauncherResultLimit);
+        await search.SearchProgressiveAsync("items test", batches.Add, CancellationToken.None);
+        Assert.Equal("two", Assert.Single(batches[^1].Items).ItemKey);
+    }
+
     private sealed class FaultyPlugin : ISnapFindPlugin
     {
         public int Calls { get; private set; }
@@ -185,6 +222,18 @@ public sealed class SearchOrchestratorTests
             orchestrator.EmptyQueryRecentLimit = 999;
             Assert.Equal(SearchOrchestrator.MaxDisplayResults, orchestrator.EmptyQueryRecentLimit);
             Assert.Equal(3, (await FinalItemsAsync(string.Empty)).Count);
+
+            orchestrator.LauncherResultLimit = 1;
+            Assert.Single(await FinalItemsAsync(string.Empty));
+            Assert.Single(await FinalItemsAsync("file:"));
+            Assert.Single(await FinalItemsAsync(">"));
+            Assert.Equal("sys:tool:psh", Assert.Single(await FinalItemsAsync("powershell")).ItemKey);
+            List<SearchBatchResult> other = [];
+            await orchestrator.SearchFileSystemProgressiveAsync(string.Empty, SearchFilter.All, other.Add, CancellationToken.None);
+            Assert.Equal(3, other[^1].Items.Count);
+            orchestrator.LauncherResultLimit = 50;
+            orchestrator.EmptyQueryRecentLimit = 2;
+            Assert.Equal(2, (await FinalItemsAsync(string.Empty)).Count);
 
             orchestrator.EmptyQueryRecentLimit = -5;
             Assert.Equal(0, orchestrator.EmptyQueryRecentLimit);

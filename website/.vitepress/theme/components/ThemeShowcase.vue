@@ -13,10 +13,9 @@ watch(isDark, (v) => (mode.value = v ? 'dark' : 'light'))
 
 const active = computed(() => productThemes.find((t) => t.id === activeId.value) ?? productThemes[0])
 const vars = computed(() => paletteVars(active.value, mode.value === 'dark'))
-const backdrop = computed(() => active.value[mode.value].backdrop)
 
 const items: MockItem[] = [
-  { kind: 'folder', title: '设计稿', marks: [[0, 2]], subtitle: 'D:\\Work\\设计稿', badge: '收藏' },
+  { kind: 'folder', title: '设计稿', marks: [[0, 2]], subtitle: 'D:\\Work\\设计稿' },
   { kind: 'video', title: '设计评审录屏.mp4', marks: [[0, 2]], subtitle: 'D:\\Work\\会议\\2026-12', meta: '昨天' },
   { kind: 'pdf', title: '视觉设计规范 v3.pdf', marks: [[2, 4]], subtitle: 'D:\\Work\\设计稿\\规范', meta: '上周' }
 ]
@@ -27,9 +26,9 @@ const items: MockItem[] = [
     <div class="sf-container">
       <div class="sf-head-center">
         <span class="sf-eyebrow">主题</span>
-        <h2 class="sf-section-title">四套内置主题，原生毛玻璃</h2>
+        <h2 class="sf-section-title">四套内置主题，随系统切换深浅色</h2>
         <p class="sf-section-lead">
-          直接调用 Windows DWM 的 Mica 与 Acrylic 材质，随系统深浅色自动切换。<br />下方预览与产品使用同一套调色板。
+          切换配色，看看名称、目录和视频标签在不同背景下的效果。
         </p>
       </div>
 
@@ -56,7 +55,7 @@ const items: MockItem[] = [
             <button role="radio" :aria-checked="mode === 'dark'" :class="{ on: mode === 'dark' }" @click="mode = 'dark'">深色</button>
           </div>
           <p class="hint">
-            在 <code>settings.jsonc</code> 中设置 <code>"appearance.theme": "{{ active.id }}"</code>，或在设置中心「外观与主题」页一键切换。
+            将 <code>settings.jsonc</code> 中 <code>appearance</code> 对象的 <code>theme</code> 设为 <code>{{ active.id }}</code>，或在「外观与主题」页切换。
             <a :href="withBase('/guide/themes')">主题文档 →</a>
           </p>
         </div>
@@ -72,7 +71,6 @@ const items: MockItem[] = [
                 :selected="0"
                 :caret="false"
                 :glass="active.id === 'liquid-glass'"
-                :status="`${active.label} · ${backdrop} · ${mode === 'dark' ? '深色' : '浅色'}`"
                 compact
               />
             </div>

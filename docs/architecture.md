@@ -1,5 +1,7 @@
 # SnapFind 整体架构与双进程通信规格书
 
+> 本文保留初始架构目标和路线图。0.9.1 的实际安装包目标为 `win-x64`。系统服务、备用登录任务、独立索引进程及构建验证步骤见[本地发布与验证](release.md)。
+
 > 目标框架：.NET 10 (x64 / ARM64) | UI：WPF + WPF-UI | 架构：双进程隔离（提权索引服务 + 普通权限 UI 进程）
 
 ## 1. Solution 工程目录与依赖边界
@@ -124,5 +126,5 @@ public sealed record IpcError(string Code, string Message);
 - **M2（Quick Switch 与 Explorer 增强）**：实现 `SnapFind.Platform.Win32` 多屏 DPI 侧边栏贴靠、Win11 多标签 `Ctrl+G` 路径同步、UIPI 降级提示、Explorer 默认英文直输+内置拼音秒出与 UIA 空白处双击菜单。
 - **M3（四套主题与配置系统）**：落地四套内置主题（Win10 / Win11 / Win 毛玻璃 / 液态玻璃）及 Win10 拖动防掉帧优化、`theme.json` 崩溃隔离热加载、保留注释的 `settings.jsonc` 修补写入与 WPF-UI 设置页。
 - **M4（插件生态、自诊断与打包发布）**：完善 `SnapFind.PluginSdk`（`IAsyncDisposable` + ALC 隔离加载）、前缀触发 `oneshot` 脚本插件协议、`>diag` 自诊断命令、Windows Service 安装器与便携版打包。
-- **M5（官网与文档站上线）**：按 [`docs/website.md`](docs/website.md) 构建 VitePress 官网与中文在线文档站并配置 GitHub Pages 自动部署。
+- **M5（官网与文档站上线）**：按 [`docs/website.md`](website.md) 构建 VitePress 官网与中文在线文档站并配置 GitHub Pages 自动部署。
 - **v1.1 扩展路线**：`override.xaml` 深度模板覆盖、常驻 `persistent` NDJSON 脚本模式、ALC 运行时动态热卸载、可选代码签名 `uiAccess` 管理员弹窗兼容。

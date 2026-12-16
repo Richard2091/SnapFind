@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Shell;
 using Microsoft.Win32;
 using SnapFind.App.Behaviors;
 using SnapFind.App.Motion;
@@ -31,9 +32,13 @@ public partial class SettingsWindow : FluentWindow
         _themeManager = themeManager;
         _layoutStore = layoutStore;
         DataContext = _vm;
+        LauncherKeyBox.Committed += _vm.CommitHotKey;
+        LauncherKeyBox.Feedback += _vm.ShowFeedback;
         _themeManager.ThemeChanged += OnThemeChanged;
         RestoreLayout();
     }
+
+    internal HotKeyRecorder LauncherRecorder => LauncherKeyBox;
 
     /// <summary>Reopens where the user left it, as long as the title bar still lands on a connected screen.</summary>
     private void RestoreLayout()
@@ -117,11 +122,20 @@ public partial class SettingsWindow : FluentWindow
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
+        // Windows 10 ignores the DWM corner preference. Let WPF manage the native region
+        // through resizes and maximization while keeping FluentWindow's resize hit zones.
+        if (!DwmBackdropHelper.IsWindows11OrGreater && WindowChrome.GetWindowChrome(this) is { } chrome)
+        {
+            chrome.GlassFrameThickness = new Thickness(0);
+            chrome.CornerRadius = new CornerRadius(12);
+            BorderThickness = new Thickness(0);
+        }
         SyncTitleBarTheme();
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        LauncherKeyBox.Finish();
         SaveLayout();
         if (!_allowClose)
         {

@@ -22,7 +22,7 @@ public sealed record PluginLoadReport(
 {
     public string Format()
     {
-        string kind = Kind == PluginKind.Script ? "script" : "dll";
+        string kind = Kind switch { PluginKind.Script => "script", PluginKind.FileTypes => "文件类型", _ => "dll" };
         string trigger = string.IsNullOrEmpty(Trigger) ? string.Empty : $" trigger=\"{Trigger}\"";
         string message = string.IsNullOrEmpty(Message) ? string.Empty : $" · {Message}";
         return string.Create(CultureInfo.InvariantCulture, $"[{State}] {Id} ({kind}){trigger}{message}");
@@ -48,6 +48,8 @@ public sealed class ExtensionPluginSet : IAsyncDisposable
     public string PluginsDirectory { get; }
     public IReadOnlyList<ISnapFindPlugin> Plugins { get; }
     public IReadOnlyList<PluginLoadReport> Reports { get; }
+    public ResultTypeRegistry ResultTypes { get; init; } = new();
+    public CommonToolRegistry CommonTools { get; init; } = new();
 
     public IReadOnlyList<string> FormatDiagnostics()
     {
@@ -159,6 +161,8 @@ public static class ExtensionPluginLoader
         var overrides = new Dictionary<string, string>(triggerOverrides, StringComparer.OrdinalIgnoreCase);
         var plugins = new List<ISnapFindPlugin>();
         var reports = new List<PluginLoadReport>();
+        var resultTypes = new ResultTypeRegistry();
+        var commonTools = new CommonToolRegistry();
 
         foreach (string dir in Directory.EnumerateDirectories(pluginsDirectory).Order(StringComparer.OrdinalIgnoreCase))
         {
@@ -199,7 +203,20 @@ public static class ExtensionPluginLoader
                 continue;
             }
 
-            IReadOnlyList<ISnapFindPlugin> created;
+            if (manifest.Kind == PluginKind.FileTypes)
+            {
+                int before = resultTypes.Count;
+                string? warning = takenIds.Add(manifest.Id)
+                    ? resultTypes.Register(manifest)
+                    : "插件标识已被占用";
+                bool loaded = resultTypes.Count > before;
+                reports.Add(new PluginLoadReport(manifest.Id, manifest.Name, manifest.Kind, dir,
+                    loaded ? PluginLoadState.Loaded : PluginLoadState.Failed,
+                    Message: warning ?? (loaded ? null : "没有有效的文件类型声明")));
+                continue;
+            }
+
+            List<ISnapFindPlugin> created;
             try
             {
                 created = manifest.Kind == PluginKind.Script
@@ -212,6 +229,7 @@ public static class ExtensionPluginLoader
                 continue;
             }
 
+            bool registeredTypes = false;
             foreach (ISnapFindPlugin plugin in created)
             {
                 PluginMetadata meta = plugin.Metadata;
@@ -254,12 +272,18 @@ public static class ExtensionPluginLoader
                 }
 
                 plugins.Add(plugin);
+                string? typeWarning = registeredTypes ? null : resultTypes.Register(manifest);
+                string? toolWarning = manifest.Tools is null ? null
+                    : created.Count == 1 || string.Equals(meta.Id, manifest.Id, StringComparison.OrdinalIgnoreCase)
+                        ? commonTools.Register(manifest, plugin) : "多个插件共用清单时，常用工具仅注册到与清单标识相同的插件";
+                registeredTypes = true;
                 reports.Add(new PluginLoadReport(meta.Id, meta.Name, manifest.Kind, dir, PluginLoadState.Loaded, triggerText,
-                    string.Create(CultureInfo.InvariantCulture, $"v{meta.Version}")));
+                    string.Create(CultureInfo.InvariantCulture, $"v{meta.Version}") + (typeWarning is null ? "" : $" · {typeWarning}")
+                    + (toolWarning is null ? "" : $" · {toolWarning}")));
             }
         }
 
-        return new ExtensionPluginSet(pluginsDirectory, plugins, reports);
+        return new ExtensionPluginSet(pluginsDirectory, plugins, reports) { ResultTypes = resultTypes, CommonTools = commonTools };
     }
 
     private static ScriptPluginHost CreateScriptPlugin(

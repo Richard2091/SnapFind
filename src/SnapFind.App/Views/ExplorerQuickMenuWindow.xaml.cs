@@ -91,7 +91,7 @@ public partial class ExplorerQuickMenuWindow : Window
         {
             if (seen.Add(f.Path))
             {
-                items.Add(new QuickSwitchFolderItem(f.Name, f.Path, "已打开", f.IsActiveTab ? "当前 Tab" : "打开", f.IsActiveTab));
+                items.Add(new QuickSwitchFolderItem(f.Name, f.Path, "已打开", f.IsActiveTab ? "当前标签页" : "打开", f.IsActiveTab));
             }
         }
 
@@ -123,15 +123,11 @@ public partial class ExplorerQuickMenuWindow : Window
         MenuFolderList.SelectedIndex = 0;
 
         (double xDip, double yDip) = DwmBackdropHelper.ScreenPixelsToDip(evt.ScreenX, evt.ScreenY, evt.ExplorerHwnd);
-        Rect work = SystemParameters.WorkArea;
+        Rect work = DwmBackdropHelper.TryGetMonitorWorkAreaDip(evt.ExplorerHwnd, out double l, out double t, out double r, out double b)
+            ? new Rect(l, t, r - l, b - t) : SystemParameters.WorkArea;
 
-        // Position the visible card just below-right of the cursor; the shadow padding surrounds it.
-        Thickness pad = ShadowHost.Padding;
-        double cardWidth = Width - pad.Left - pad.Right;
-        double cardLeft = Math.Clamp(xDip + 16, work.Left + 18, work.Right - cardWidth - 18);
-        double cardTop = Math.Clamp(yDip + 16, work.Top + 18, work.Bottom - 248);
-        Left = cardLeft - pad.Left;
-        Top = cardTop - pad.Top;
+        Left = Math.Clamp(xDip + 16, work.Left + 18, Math.Max(work.Left + 18, work.Right - Width - 18));
+        Top = Math.Clamp(yDip + 16, work.Top + 18, Math.Max(work.Top + 18, work.Bottom - MaxHeight - 18));
 
         bool wasVisible = IsVisible;
         if (!wasVisible)
@@ -140,7 +136,7 @@ public partial class ExplorerQuickMenuWindow : Window
         }
 
         Show();
-        SurfaceAnimator.Enter(ShadowHost, fromScale: 0.95, offsetY: -6, origin: new Point(0, 0));
+        SurfaceAnimator.Enter(ShadowHost, fromScale: 0.95, offsetY: 0, origin: new Point(0, 0));
         DwmBackdropHelper.ForceActivateWindow(_hwnd);
         Activate();
         MenuFolderList.Focus();
@@ -172,7 +168,7 @@ public partial class ExplorerQuickMenuWindow : Window
         _ = _frecency.RecordLaunchAsync(item.Path, item.Name, parent, isDir: true, kind: "folder");
     }
 
-    private void AnimateHide() => SurfaceAnimator.Exit(ShadowHost, Hide, toScale: 0.97, offsetY: -3);
+    private void AnimateHide() => SurfaceAnimator.Exit(ShadowHost, Hide, toScale: 0.97, offsetY: 0);
 
     private void OnItemClick(object sender, MouseButtonEventArgs e)
     {

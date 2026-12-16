@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import FileGlyph from './FileGlyph.vue'
 
 /**
- * Quick Switch 演示：文件对话框 + 右侧贴靠侧边栏。
- * step 0 初始 → 1 悬停 → 2 点击 → 3 已跳转（文件名保留）→ 4 按下 Ctrl+G → 5 同步资源管理器当前 Tab
+ * 快速切换目录 演示：文件对话框 + 右侧贴靠侧边栏。
+ * step 0 初始 → 1 悬停 → 2 点击 → 3 已跳转（文件名保留）→ 4 按下 Ctrl+G → 5 同步资源管理器当前标签页
  */
 const props = defineProps<{ vars: Record<string, string>; step: number }>()
 
@@ -46,7 +46,7 @@ const groups = [
   {
     title: '已打开的文件夹',
     items: [
-      { name: 'SnapFind', path: 'D:\\Projects\\SnapFind', badge: '当前 Tab' },
+      { name: 'SnapFind', path: 'D:\\Projects\\SnapFind', badge: '当前标签页' },
       { name: '交付', path: 'D:\\Work\\Orchid\\交付', badge: '打开' }
     ]
   },
@@ -63,13 +63,13 @@ function rowState(name: string) {
 const toast = computed(() => {
   //   让分隔点跟随前文，窄屏换行时不会出现在行首
   if (props.step === 3) return '已跳转至 交付 · 原文件名已保留'
-  if (props.step === 5) return '已同步至 SnapFind · 资源管理器当前 Tab'
+  if (props.step === 5) return '已同步至 SnapFind · 资源管理器当前标签页'
   return ''
 })
 </script>
 
 <template>
-  <div class="qs" role="img" aria-label="Quick Switch 侧边栏贴靠在另存为对话框右侧的演示">
+  <div class="qs" role="img" aria-label="快速切换目录 侧边栏贴靠在另存为对话框右侧的演示">
     <!-- 原生文件对话框（示意） -->
     <div class="dlg">
       <div class="dlg-title">
@@ -113,14 +113,14 @@ const toast = computed(() => {
       </div>
     </div>
 
-    <!-- SnapFind Quick Switch 侧边栏 -->
+    <!-- SnapFind 快速切换目录 侧边栏 -->
     <aside class="side" :style="vars">
       <div class="side-head">
         <span class="chip">Ctrl+G</span>
-        <strong>Quick Switch</strong>
+        <strong>快速切换目录</strong>
         <span class="mode">另存为</span>
       </div>
-      <div class="side-search">筛选保存目录...</div>
+      <div class="side-search">筛选保存目录…</div>
       <div class="side-list">
         <section v-for="g in groups" :key="g.title">
           <h5>{{ g.title }}</h5>
@@ -137,7 +137,7 @@ const toast = computed(() => {
       <Transition name="toast">
         <div v-if="toast" class="side-toast">{{ toast }}</div>
       </Transition>
-      <div class="side-foot">点击快速跳转&nbsp;· 保留原文件名</div>
+      <div class="side-foot">点击跳转&nbsp;· 保留原文件名</div>
       <span class="pointer" :class="['s' + step]" aria-hidden="true" />
     </aside>
 

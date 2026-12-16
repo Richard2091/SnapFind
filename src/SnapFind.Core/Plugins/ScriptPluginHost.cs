@@ -125,6 +125,17 @@ public sealed class ScriptPluginHost : ISnapFindPlugin, IPluginQueryTimeoutPolic
     public Task<IReadOnlyList<ContextAction>> GetActionsAsync(SearchResultItem item, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<ContextAction>>([new("open", "执行", "Enter")]);
 
+    // Use an isolated response map so simultaneous ordinary searches cannot replace this action.
+    internal async Task ExecuteToolAsync(string key, CancellationToken ct)
+    {
+        await using var request = new ScriptPluginHost(_manifest, _services, _trigger);
+        string id = key[(key.LastIndexOf(':') + 1)..];
+        var items = await request.QueryAsync(new($"{_trigger} {id}", id, _trigger), ct).ConfigureAwait(false);
+        var item = items.SingleOrDefault(candidate => candidate.ItemKey == key && request.CanExecute(candidate))
+            ?? throw new InvalidOperationException("插件未返回该工具的可执行动作。");
+        await request.ExecuteAsync(item, null, ct).ConfigureAwait(false);
+    }
+
     /// <summary>Results without an <c>exec</c> block are hints: confirming them does nothing.</summary>
     public bool CanExecute(SearchResultItem item)
         => item is not null && Volatile.Read(ref _execByKey).ContainsKey(item.ItemKey);

@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using SnapFind.App.Services;
 using SnapFind.Core.Ipc;
+using SnapFind.Core.Plugins;
 using SnapFind.Core.Settings;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
@@ -26,6 +27,23 @@ public sealed record ThemeChoiceItem(
 public sealed record ColorModeChoiceItem(ThemeColorMode Mode, string Label, bool IsSelected);
 public sealed record FavoriteFolderItem(string Name, string FullPath);
 
+public sealed class CommonToolSetting(CommonToolDefinition definition, SettingsViewModel owner) : INotifyPropertyChanged
+{
+    public CommonToolDefinition Definition { get; } = definition;
+    public string Aliases { get; } = string.Join("、", definition.Aliases);
+    public string? Source => Definition.PluginName is null ? null : $"来自插件「{Definition.PluginName}」";
+
+    public bool Enabled
+    {
+        get => owner.IsCommonToolEnabled(Definition.Id);
+        set => owner.SetCommonToolEnabled(Definition.Id, value);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Enabled)));
+}
+
 public sealed partial class SettingsViewModel : INotifyPropertyChanged
 {
     private readonly Func<AppSettings> _getSettings;
@@ -38,6 +56,7 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     private readonly Action<Action<string>>? _uninstallElevatedTask;
     private readonly Func<Task<string>>? _buildDiagnostics;
     private readonly string? _themesDirectory;
+    private readonly Func<IReadOnlyList<CommonToolDefinition>>? _getCommonTools;
 
     private int _selectedNavIndex;
     private string _newFavoritePath = string.Empty;
@@ -54,7 +73,8 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         Action<Action<string>>? installElevatedTask = null,
         Action<Action<string>>? uninstallElevatedTask = null,
         Func<Task<string>>? buildDiagnostics = null,
-        string? themesDirectory = null)
+        string? themesDirectory = null,
+        Func<IReadOnlyList<CommonToolDefinition>>? getCommonTools = null)
     {
         _getSettings = getSettings;
         _updateSettings = updateSettings;
@@ -66,6 +86,7 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         _uninstallElevatedTask = uninstallElevatedTask;
         _buildDiagnostics = buildDiagnostics;
         _themesDirectory = themesDirectory;
+        _getCommonTools = getCommonTools;
 
         RefreshAll();
     }
@@ -74,12 +95,9 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     public ObservableCollection<ColorModeChoiceItem> ColorModes { get; } = [];
     public ObservableCollection<string> FavoriteFolders { get; } = [];
     public ObservableCollection<FavoriteFolderItem> FavoriteFolderItems { get; } = [];
+    public ObservableCollection<CommonToolSetting> CommonTools { get; } = [];
 
-    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
-    public IReadOnlyList<string> HotKeyPresets => GlobalHotKeyHost.AvailablePresets;
-
-    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
-    public string AppVersion => "v0.9.0";
+    public string AppVersion { get; } = $"版本 {typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3)}";
 
     public int SelectedNavIndex
     {
@@ -111,22 +129,23 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
     public int MaxLauncherRecentCount => AppSettings.MaxLauncherRecentCount;
 
+    public int MinLauncherResultLimit { get; } = AppSettings.MinLauncherResultLimit;
+    public int MaxLauncherResultLimit { get; } = AppSettings.MaxLauncherResultLimit;
+
     public bool IsSortingPage => _selectedNavIndex == 6;
 
     public bool HasFavoriteFolders => FavoriteFolderItems.Count > 0;
     public bool IsFavoritesEmpty => FavoriteFolderItems.Count == 0;
 
-    public string SelectedHotKeyPreset
+    public string SelectedHotKeyPreset => _getSettings().HotKeyPreset;
+
+    public void CommitHotKey(string value)
     {
-        get => _getSettings().HotKeyPreset;
-        set
+        if (value != SelectedHotKeyPreset)
         {
-            if (!string.IsNullOrWhiteSpace(value) && value != _getSettings().HotKeyPreset)
-            {
-                _updateSettings(_getSettings() with { HotKeyPreset = value });
-                OnPropertyChanged();
-                FeedbackMessage = $"全局热键已更新为 {value}";
-            }
+            _updateSettings(_getSettings() with { HotKeyPreset = value });
+            OnPropertyChanged(nameof(SelectedHotKeyPreset));
+            if (value == SelectedHotKeyPreset) FeedbackMessage = $"呼出快捷键已更新为 {value}";
         }
     }
 
@@ -219,6 +238,51 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    public double? LauncherResultLimit
+    {
+        get => _getSettings().LauncherResultLimit;
+        set
+        {
+            int limit = value is { } v && double.IsFinite(v)
+                ? (int)Math.Clamp(Math.Round(v), MinLauncherResultLimit, MaxLauncherResultLimit)
+                : MaxLauncherResultLimit;
+            AppSettings current = _getSettings();
+            if (limit != current.LauncherResultLimit)
+            {
+                _updateSettings(current with { LauncherResultLimit = limit });
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    internal bool IsCommonToolEnabled(string id)
+        => !_getSettings().DisabledCommonTools.Contains(id, StringComparer.OrdinalIgnoreCase);
+
+    internal void SetCommonToolEnabled(string id, bool enabled)
+    {
+        if (enabled == IsCommonToolEnabled(id)) return;
+        AppSettings settings = _getSettings();
+        _updateSettings(settings with
+        {
+            DisabledCommonTools = enabled
+                ? settings.DisabledCommonTools.Where(key => !string.Equals(key, id, StringComparison.OrdinalIgnoreCase)).ToArray()
+                : [.. settings.DisabledCommonTools, id]
+        });
+    }
+
+    private void RefreshCommonTools()
+    {
+        IReadOnlyList<CommonToolDefinition> definitions = _getCommonTools?.Invoke() ?? CommonToolRegistry.BuiltIns;
+        // Preserve existing controls, keyboard focus and scroll position when only preferences changed.
+        if (!CommonTools.Select(tool => tool.Definition).SequenceEqual(definitions))
+        {
+            CommonTools.Clear();
+            foreach (CommonToolDefinition tool in definitions) CommonTools.Add(new CommonToolSetting(tool, this));
+            return;
+        }
+        foreach (CommonToolSetting tool in CommonTools) tool.Refresh();
+    }
+
     public bool EnableAnimations
     {
         get => _getSettings().EnableAnimations;
@@ -249,10 +313,10 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     public bool IsElevatedTaskInstalled => _isElevatedTaskInstalled?.Invoke() ?? false;
 
     public string ServiceStatusSummary => IsServiceConnected
-        ? "后台 NTFS 索引已连接 · 实时 USN 增量监听中"
-        : "等待后台索引连接 · 当前使用本地热表与插件";
+        ? "已连接文件索引，正在跟踪文件变化"
+        : "等待文件索引连接，仍可使用最近记录和插件";
 
-    public string ServiceRailStatus => IsServiceConnected ? "NTFS 索引已就绪" : "索引服务未连接";
+    public string ServiceRailStatus => IsServiceConnected ? "文件索引已就绪" : "索引服务未连接";
 
     public string ElevatedTaskStatusSummary
     {
@@ -260,8 +324,8 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         {
             if (_isElevatedTaskInstalled is null) return "标准按需启动模式";
             return IsElevatedTaskInstalled
-                ? "已注册免重复 UAC 计划任务 (开机登录自动就绪)"
-                : "尚未安装免重复 UAC 任务 (每次重启需授权一次)";
+                ? "已安装索引计划任务，登录时自动启动索引"
+                : "未安装索引计划任务";
         }
     }
 
@@ -357,6 +421,8 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(EnableBlankSpaceDoubleClick));
         OnPropertyChanged(nameof(LaunchAtStartup));
         OnPropertyChanged(nameof(LauncherRecentCount));
+        OnPropertyChanged(nameof(LauncherResultLimit));
+        RefreshCommonTools();
         OnPropertyChanged(nameof(EnableAnimations));
         OnPropertyChanged(nameof(IsServiceConnected));
         OnPropertyChanged(nameof(IsElevatedTaskInstalled));
@@ -453,7 +519,7 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     public void TriggerReindexNow()
     {
         _triggerReindex();
-        FeedbackMessage = "已触发后台 NTFS 全量索引刷新";
+        FeedbackMessage = "已请求重建文件索引";
     }
 
     public void InstallElevatedTask()

@@ -20,7 +20,11 @@ public sealed record UnifiedSearchItem(
     int[][] MatchRanges,
     ISnapFindPlugin? OwnerPlugin = null,
     SearchResultItem? PluginPayload = null,
-    bool DelegatesExecution = false);
+    bool DelegatesExecution = false)
+{
+    // 查询线程已读取插件元数据，界面展示时无需再次调用插件。
+    public string? PluginId { get; init; }
+}
 
 public sealed record SearchBatchResult(
     int BatchNumber,
@@ -49,6 +53,7 @@ public sealed class SearchOrchestrator
     private readonly ConcurrentDictionary<string, long> _pluginBrokenUntil = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pluginLastErrors = new(StringComparer.OrdinalIgnoreCase);
     private volatile int _emptyQueryRecentLimit;
+    private volatile int _launcherResultLimit = MaxDisplayResults;
     private readonly Func<SortingSettings> _getSorting;
     private readonly FileTimestampCache? _timestamps;
     private readonly SearchResultSorter _sorter;
@@ -83,6 +88,12 @@ public sealed class SearchOrchestrator
     {
         get => _emptyQueryRecentLimit;
         set => _emptyQueryRecentLimit = Math.Clamp(value, 0, MaxDisplayResults);
+    }
+
+    public int LauncherResultLimit
+    {
+        get => _launcherResultLimit;
+        set => _launcherResultLimit = Math.Clamp(value, 1, MaxDisplayResults);
     }
 
     /// <summary>Swaps in third-party plugins once background loading finishes.</summary>
@@ -140,6 +151,14 @@ public sealed class SearchOrchestrator
         string trimmed = rawQuery.Trim();
         IReadOnlyList<ISnapFindPlugin> extensions = _extensionPlugins;
 
+        // Truncate only the display copy. Later batches must still rank against all earlier candidates.
+        void ShowBatch(SearchBatchResult batch)
+        {
+            if (cancellationToken.IsCancellationRequested) return;
+            int limit = _launcherResultLimit;
+            onBatch(batch.Items.Count <= limit ? batch : batch with { Items = batch.Items.Take(limit).ToArray() });
+        }
+
         // ---------------------------------------------------------------------
         // Prefix-trigger mode ("gh snapfind"): exclusive to the plugins owning that
         // trigger. Triggered plugins (incl. every script plugin) never take part in
@@ -159,7 +178,7 @@ public sealed class SearchOrchestrator
         {
             var triggeredMerged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
             MergeItems(triggeredMerged, await QueryPluginsSafeAsync(triggered, delegatesExecution: true, cancellationToken).ConfigureAwait(false));
-            onBatch(new SearchBatchResult(
+            ShowBatch(new SearchBatchResult(
                 BatchNumber: 1,
                 Items: TopSorted(triggeredMerged),
                 ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
@@ -216,7 +235,7 @@ public sealed class SearchOrchestrator
         }
 
         bool isFinalBatch1 = isCommandPrefix || string.IsNullOrEmpty(effectiveQuery) || _ipcClient?.ConnectionState != IpcConnectionState.Connected;
-        onBatch(new SearchBatchResult(
+        ShowBatch(new SearchBatchResult(
             BatchNumber: 1,
             Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
             ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
@@ -277,7 +296,7 @@ public sealed class SearchOrchestrator
                     _ = _frecency.PruneMissingLocalPathsAsync(unconfirmedLocal, CancellationToken.None);
                 }
 
-                onBatch(new SearchBatchResult(
+                ShowBatch(new SearchBatchResult(
                     BatchNumber: 2,
                     Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
                     ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
@@ -309,7 +328,7 @@ public sealed class SearchOrchestrator
                 MergeItems(merged, extItems);
             }
 
-            onBatch(new SearchBatchResult(
+            ShowBatch(new SearchBatchResult(
                 BatchNumber: 3,
                 Items: await RankAsync(merged, effectiveQuery, cancellationToken).ConfigureAwait(false),
                 ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
@@ -449,7 +468,7 @@ public sealed class SearchOrchestrator
                         ComputeSimpleRanges(item.Title, query.QueryText),
                         plugin,
                         item,
-                        delegatesExecution));
+                        delegatesExecution) { PluginId = id });
                 }
 
                 return mapped;
@@ -528,7 +547,14 @@ public sealed class SearchOrchestrator
             await _timestamps.PrefetchAsync(merged.Keys.ToList(), ModifiedTimeProbeBudget, cancellationToken).ConfigureAwait(false);
         }
 
-        return _sorter.Sort(merged.Values, sorting, query, MaxDisplayResults);
+        // Only complete aliases produce unprefixed built-in system hits. Keep that single hit
+        // ahead of same-named programs even when the user's category priority favors files.
+        UnifiedSearchItem? command = query.StartsWith('>') ? null : merged.Values.FirstOrDefault(static item =>
+            !item.DelegatesExecution && item.OwnerPlugin?.Metadata.Id == "snapfind.system");
+        if (command is null) return _sorter.Sort(merged.Values, sorting, query, MaxDisplayResults);
+        List<UnifiedSearchItem> results = _sorter.Sort(merged.Values.Where(item => item != command), sorting, query, MaxDisplayResults - 1);
+        results.Insert(0, command);
+        return results;
     }
 
     /// <summary>

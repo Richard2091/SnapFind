@@ -164,6 +164,24 @@ public static unsafe class DwmBackdropHelper
         }
     }
 
+    public static bool TryGetWindowPixels(nint hwnd, out int left, out int top, out int width, out int height)
+    {
+        bool ok = Win32Native.GetWindowRect(hwnd, out Win32Native.Rect rect);
+        left = rect.Left;
+        top = rect.Top;
+        width = rect.Right - left;
+        height = rect.Bottom - top;
+        return ok && width > 0 && height > 0;
+    }
+
+    public static bool PositionShadow(nint shadow, nint card, int left, int top, int width, int height)
+        => Win32Native.SetWindowPos(shadow, card, left, top, width, height,
+            Win32Native.SwpNoActivate | Win32Native.SwpShowWindow);
+
+    public static void HideShadow(nint shadow)
+        => _ = Win32Native.SetWindowPos(shadow, 0, 0, 0, 0, 0, Win32Native.SwpNoActivate |
+            Win32Native.SwpNoZOrder | Win32Native.SwpNoMove | Win32Native.SwpNoSize | Win32Native.SwpHideWindow);
+
     /// <summary>
     /// Reliably promotes a tool or popup window to foreground even when invoked asynchronously from a low-level hook.
     /// </summary>

@@ -98,7 +98,7 @@ public partial class ExplorerMiniSearchWindow : Window
         if (!wasVisible)
         {
             // Anchored bottom-right of Explorer: rise up gently from that corner.
-            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.97, offsetY: 8, origin: new Point(1, 1));
+            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.97, offsetY: 0, origin: new Point(1, 1));
         }
 
         DwmBackdropHelper.ForceActivateWindow(_hwnd);
@@ -232,28 +232,26 @@ public partial class ExplorerMiniSearchWindow : Window
 
     private void PositionAtExplorerBottomRight(nint explorerHwnd)
     {
-        Rect work = SystemParameters.WorkArea;
+        Rect work = DwmBackdropHelper.TryGetMonitorWorkAreaDip(explorerHwnd, out double l, out double t, out double r, out double btm)
+            ? new Rect(l, t, r - l, btm - t) : SystemParameters.WorkArea;
         (double LeftDip, double TopDip, double WidthDip, double HeightDip)? bounds = DwmBackdropHelper.GetWindowBoundsDip(explorerHwnd);
 
-        // Placement is expressed for the visible card; the window adds the transparent shadow padding around it.
-        Thickness pad = ShadowHost.Padding;
-        double cardWidth = Width - pad.Left - pad.Right;
         double cardRight;
         double cardTop;
 
         if (bounds is { } b && b.WidthDip > 380 && b.HeightDip > 260)
         {
-            cardRight = Math.Clamp(b.LeftDip + b.WidthDip - 18, work.Left + 18 + cardWidth, work.Right - 18);
-            cardTop = Math.Clamp(b.TopDip + b.HeightDip - 238, work.Top + 18, work.Bottom - 254);
+            cardRight = Math.Clamp(b.LeftDip + b.WidthDip - 18, Math.Min(work.Left + 18 + Width, work.Right - 18), work.Right - 18);
+            cardTop = Math.Clamp(b.TopDip + b.HeightDip - 238, work.Top + 18, Math.Max(work.Top + 18, work.Bottom - MaxHeight - 18));
         }
         else
         {
             cardRight = work.Right - 24;
-            cardTop = work.Bottom - 276;
+            cardTop = Math.Max(work.Top + 18, work.Bottom - MaxHeight - 18);
         }
 
-        Left = cardRight + pad.Right - Width;
-        Top = cardTop - pad.Top;
+        Left = cardRight - Width;
+        Top = cardTop;
     }
 
     private void OnImePreEditUpdate(object sender, TextCompositionEventArgs e)

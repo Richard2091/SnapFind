@@ -4,6 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:behaviors="clr-namespace:SnapFind.App.Behaviors"
                  xmlns:motion="clr-namespace:SnapFind.App.Motion"
+                 xmlns:views="clr-namespace:SnapFind.App.Views"
                  Title="SnapFind 偏好设置"
                  UseLayoutRounding="True"
                  Width="880"
@@ -187,10 +188,11 @@
             <Border Grid.Column="1">
                 <Grid>
                     <!-- 内容可以一直滚到窗口顶边，滚进顶部 32px 拖动区时在这里渐隐，不和窗口按钮叠在一起。
-                         页首留白放在内容自己的 Margin 上：ScrollViewer 的 Padding 会变成视口边距，内容会被硬切掉 -->
+                         首尾留白随内容滚动，底部仅在滚到底时为提示条留出空间。 -->
                     <ScrollViewer x:Name="ContentScroller"
                                   VerticalScrollBarVisibility="Auto"
-                                  Padding="30,0,30,56"
+                                  Padding="30,0,30,0"
+                                  FocusVisualStyle="{StaticResource SfScrollFocusVisualStyle}"
                                   motion:SmoothScroll.IsEnabled="True">
                         <ScrollViewer.OpacityMask>
                             <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0,36">
@@ -199,7 +201,7 @@
                                 <GradientStop Color="Black" Offset="1" />
                             </LinearGradientBrush>
                         </ScrollViewer.OpacityMask>
-                        <StackPanel MaxWidth="620" HorizontalAlignment="Stretch" Margin="0,44,0,0">
+                        <StackPanel MaxWidth="620" HorizontalAlignment="Stretch" Margin="0,44,0,56">
 
                             <!-- PAGE 0: GENERAL & HOTKEYS -->
                             <StackPanel Visibility="{Binding IsGeneralPage, Converter={StaticResource BoolToVis}}"
@@ -221,7 +223,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="双击 Ctrl 呼出主搜索框" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="快速连按两次 Left/Right Ctrl 切换显示；不影响 Ctrl+C / V 等组合键"
+                                                <TextBlock Text="连按两次左侧或右侧 Ctrl 键，不影响复制、粘贴等快捷键"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -232,18 +234,34 @@
 
                                 <Border Style="{StaticResource SfSettingsCardStyle}">
                                     <DockPanel LastChildFill="True">
-                                        <ComboBox DockPanel.Dock="Right"
-                                                  ItemsSource="{Binding HotKeyPresets}"
-                                                  SelectedItem="{Binding SelectedHotKeyPreset}"
-                                                  Width="172"
-                                                  VerticalAlignment="Center" />
+                                        <Border DockPanel.Dock="Right" Width="184" Height="34" CornerRadius="7"
+                                                Background="{DynamicResource SfInputBgBrush}" BorderThickness="1"
+                                                VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SfInputBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SfAccentBrush}" />
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <views:HotKeyRecorder x:Name="LauncherKeyBox"
+                                                Style="{StaticResource SfBareTextBoxStyle}"
+                                                Value="{Binding SelectedHotKeyPreset, Mode=OneWay}"
+                                                FontSize="12.5" Padding="10,0" VerticalContentAlignment="Center"
+                                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                                AutomationProperties.Name="全局呼出快捷键"
+                                                Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                        </Border>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource SfIconTileBgBrush}" Margin="0,0,14,0">
                                                 <ui:SymbolIcon Symbol="Keyboard24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="全局备选呼出热键" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="在任何窗口中均可一键唤醒或隐藏主搜索框"
+                                                <TextBlock Text="全局呼出快捷键" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                                <TextBlock Text="点击录制，离开保存，退出键取消"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -263,7 +281,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="开机自动启动并静默驻留托盘" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="登录 Windows 后以 --minimized 静默加载到系统托盘，不弹出遮挡窗口"
+                                                <TextBlock Text="登录系统后在托盘运行，不自动弹出搜索框"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -277,14 +295,35 @@
                             <StackPanel Visibility="{Binding IsSearchPage, Converter={StaticResource BoolToVis}}"
                                         motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="快捷搜索" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                <TextBlock Text="配置主搜索框在尚未输入关键词时展示的内容"
-                                           FontSize="12.5"
-                                           Foreground="{DynamicResource SfTextSecondaryBrush}"
-                                           Margin="0,4,0,20" />
+                                <TextBlock Text="功能开关" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SfTextPrimaryBrush}" Margin="2,18,0,10" />
+
+                                <Border Style="{StaticResource SfSettingsCardStyle}">
+                                    <DockPanel>
+                                        <ui:NumberBox x:Name="ResultLimitBox" DockPanel.Dock="Right"
+                                                      AutomationProperties.Name="最多显示结果数"
+                                                      Value="{Binding LauncherResultLimit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      Minimum="{Binding MinLauncherResultLimit, Mode=OneTime}"
+                                                      Maximum="{Binding MaxLauncherResultLimit, Mode=OneTime}"
+                                                      SmallChange="1" LargeChange="5" MaxDecimalPlaces="0"
+                                                      SpinButtonPlacementMode="Inline" ClearButtonEnabled="False"
+                                                      Width="132" VerticalAlignment="Center" />
+                                        <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="8"
+                                                Background="{DynamicResource SfIconTileBgBrush}" Margin="0,0,14,0">
+                                            <ui:SymbolIcon Symbol="List24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Text="最多显示结果数" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                            <TextBlock FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                       Foreground="{DynamicResource SfTextSecondaryBrush}"><Run Text="可设 " /><Run Text="{Binding MinLauncherResultLimit, Mode=OneTime}" /><Run Text=" 至 " /><Run Text="{Binding MaxLauncherResultLimit, Mode=OneTime}" /><Run Text=" 条。搜索结果和最近使用都受此限制。" /></TextBlock>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
 
                                 <Border Style="{StaticResource SfSettingsCardStyle}">
                                     <DockPanel LastChildFill="True">
                                         <ui:NumberBox DockPanel.Dock="Right"
+                                                      AutomationProperties.Name="最近使用"
                                                       Value="{Binding LauncherRecentCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                       Minimum="0"
                                                       Maximum="{Binding MaxLauncherRecentCount, Mode=OneTime}"
@@ -309,11 +348,86 @@
                                                 <TextBlock FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            TextWrapping="Wrap"
-                                                           Margin="0,2,0,0"><Run Text="呼出主搜索框且未输入时，列出最近打开的文件、文件夹与应用；设为 0 则不显示，最多 " /><Run Text="{Binding MaxLauncherRecentCount, Mode=OneTime}" /><Run Text=" 条" /></TextBlock>
+                                                           Margin="0,2,0,0"><Run Text="搜索框为空时显示最近打开的项目。设为 0 可关闭，最多 " /><Run Text="{Binding MaxLauncherRecentCount, Mode=OneTime}" /><Run Text=" 条。" /></TextBlock>
                                             </StackPanel>
                                         </Grid>
                                     </DockPanel>
                                 </Border>
+
+                                <Border Style="{StaticResource SfSettingsCardStyle}" Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="说明" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SfTextPrimaryBrush}" Margin="0,0,0,10" />
+                                        <Grid TextElement.Foreground="{DynamicResource SfTextSecondaryBrush}" TextElement.FontSize="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock Grid.Row="0" Text="只搜文件夹" Margin="0,0,24,9" />
+                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="f: 合同 或 folder: 合同" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="1" Text="只搜文件" Margin="0,0,24,9" />
+                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="file: 合同" />
+                                            <TextBlock Grid.Row="2" Text="计算" Margin="0,0,24,9" />
+                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="=1+2" />
+                                            <TextBlock Grid.Row="3" Text="执行命令" Margin="0,0,24,9" />
+                                            <TextBlock Grid.Row="3" Grid.Column="1" Text="&gt;settings 打开偏好设置" />
+                                            <TextBlock Grid.Row="4" Text="常用工具" Margin="0,0,24,0" />
+                                            <TextBlock Grid.Row="4" Grid.Column="1" Text="cmd 打开命令提示符，calc 打开计算器" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="常用工具" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SfTextPrimaryBrush}" Margin="2,20,0,4" />
+                                <TextBlock Text="按需启用各项工具，在搜索框输入对应别名即可使用。"
+                                           Foreground="{DynamicResource SfTextSecondaryBrush}" FontSize="12"
+                                           Margin="2,0,0,10" TextWrapping="Wrap" />
+                                <ItemsControl x:Name="CommonToolsList" ItemsSource="{Binding CommonTools}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource SfSettingsCardStyle}">
+                                                <DockPanel>
+                                                    <ui:ToggleSwitch DockPanel.Dock="Right"
+                                                                     AutomationProperties.Name="{Binding Definition.Name}"
+                                                                     AutomationProperties.HelpText="{Binding Aliases}"
+                                                                     IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                                     VerticalAlignment="Center" />
+                                                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                                        <WrapPanel>
+                                                            <TextBlock Text="{Binding Definition.Name}"
+                                                                       Foreground="{DynamicResource SfTextPrimaryBrush}" FontSize="13.5"
+                                                                       FontWeight="Medium" TextWrapping="Wrap" Margin="0,0,10,0" />
+                                                            <TextBlock Text="{Binding Aliases}" TextWrapping="Wrap"
+                                                                       FontSize="12" VerticalAlignment="Center"
+                                                                       Foreground="{DynamicResource SfAccentBrush}" />
+                                                        </WrapPanel>
+                                                        <TextBlock Text="{Binding Definition.Description}" TextWrapping="Wrap"
+                                                                   FontSize="11.5" Margin="0,3,0,0"
+                                                                   Foreground="{DynamicResource SfTextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding Source}" TextWrapping="Wrap" FontSize="11.5"
+                                                                   Foreground="{DynamicResource SfTextSecondaryBrush}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Style.Triggers>
+                                                                        <Trigger Property="Text" Value="">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </Trigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
 
 
@@ -712,7 +826,7 @@
                             <StackPanel Visibility="{Binding IsAppearancePage, Converter={StaticResource BoolToVis}}"
                                         motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="外观与主题" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                <TextBlock Text="每套主题均内置深浅两套独立高对比配色，默认自动跟随 Windows 系统颜色模式"
+                                <TextBlock Text="每套主题都提供深浅两种配色，默认跟随系统"
                                            FontSize="12.5"
                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                            Margin="0,4,0,20" />
@@ -754,7 +868,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="深浅模式" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="切换实时同步至所有浮窗与托盘菜单"
+                                                <TextBlock Text="同步到浮窗和托盘菜单"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -946,7 +1060,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="自定义主题" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="在 themes\&lt;主题 ID&gt;\theme.json 中编写配色，保存后自动热重载；校验失败时保留当前主题"
+                                                <TextBlock Text="保存配色文件后自动更新"
                                                            FontSize="11.5"
                                                            TextWrapping="Wrap"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
@@ -969,7 +1083,7 @@
                                                VerticalAlignment="Center" />
                                     <StackPanel>
                                         <TextBlock Text="收藏目录" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                        <TextBlock Text="置顶展示在文件框 Quick Switch 侧栏及资源管理器空白处双击菜单"
+                                        <TextBlock Text="在文件对话框侧边栏和快速跳转菜单中显示"
                                                    FontSize="12.5"
                                                    Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                    Margin="0,4,0,0" />
@@ -982,7 +1096,7 @@
                                                    Content="添加路径"
                                                    Click="OnAddFavoriteClick"
                                                    Margin="10,0,0,0" />
-                                        <ui:TextBox PlaceholderText="或直接粘贴本地文件夹完整路径，例如 D:\Projects"
+                                        <ui:TextBox PlaceholderText="或粘贴本地文件夹的完整路径"
                                                     Text="{Binding NewFavoritePath, UpdateSourceTrigger=PropertyChanged}" />
                                     </DockPanel>
                                 </Border>
@@ -1051,7 +1165,7 @@
                             <StackPanel Visibility="{Binding IsIntegrationPage, Converter={StaticResource BoolToVis}}"
                                         motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="系统集成" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                <TextBlock Text="在系统打开/保存文件对话框与资源管理器中无缝联动（Listary 交互工作流）"
+                                <TextBlock Text="在文件对话框、资源管理器和桌面中快速查找文件或切换目录"
                                            FontSize="12.5"
                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                            Margin="0,4,0,20" />
@@ -1064,8 +1178,8 @@
                                                 <ui:SymbolIcon Symbol="PanelRight24" FontSize="17" Foreground="{DynamicResource SfAccentBrush}" />
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Quick Switch 文件对话框侧边栏" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="在打开/保存/上传弹窗旁自动贴靠，支持点击跳转或搜索文件直达"
+                                                <TextBlock Text="文件对话框侧边栏" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
+                                                <TextBlock Text="打开、保存或上传文件时，可跳转目录或搜索文件"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -1083,7 +1197,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="资源管理器与桌面直接键入搜索" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="在文件列表直接敲字母或拼音呼出局部迷你搜索框，重命名与弹窗输入自动避让"
+                                                <TextBlock Text="输入字母或拼音即可搜索，重命名时自动停用"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -1101,7 +1215,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="空白处双击弹出快速跳转菜单" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                                <TextBlock Text="在资源管理器或桌面空白处双击鼠标左键，快速切换到已打开页签或收藏目录"
+                                                <TextBlock Text="双击资源管理器或桌面空白处，切换标签页或打开收藏目录"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                                            Margin="0,2,0,0" />
@@ -1119,25 +1233,13 @@
                                                 <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,8,0">
                                                     <TextBlock Text="Ctrl+G" Style="{StaticResource SfKbdTextStyle}" />
                                                 </Border>
-                                                <TextBlock Text="文件框一键跳至最近浏览目录" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text="跳至最近浏览的目录" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
                                                 <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,8,0">
                                                     <TextBlock Text="Tab / →" Style="{StaticResource SfKbdTextStyle}" />
                                                 </Border>
-                                                <TextBlock Text="展开复制路径 / 终端 / 提权等动作" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                                <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,8,0">
-                                                    <TextBlock Text="f: / file:" Style="{StaticResource SfKbdTextStyle}" />
-                                                </Border>
-                                                <TextBlock Text="限定只搜文件夹或只搜文件" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                                <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,8,0">
-                                                    <TextBlock Text="= / &gt;" Style="{StaticResource SfKbdTextStyle}" />
-                                                </Border>
-                                                <TextBlock Text="行内表达式计算与系统命令" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text="展开快捷动作" FontSize="11.5" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </UniformGrid>
                                     </StackPanel>
@@ -1148,7 +1250,7 @@
                             <StackPanel Visibility="{Binding IsServicePage, Converter={StaticResource BoolToVis}}"
                                         motion:Reveal.StaggerChildren="True">
                                 <TextBlock Text="索引与服务" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                <TextBlock Text="管理底层 NTFS USN 增量索引服务，授权一次计划任务后日常使用将零 UAC 弹窗"
+                                <TextBlock Text="未安装文件索引服务时，可用计划任务在登录后自动启动索引"
                                            FontSize="12.5"
                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
                                            Margin="0,4,0,20" />
@@ -1186,12 +1288,12 @@
                                         </Border>
 
                                         <WrapPanel>
-                                            <ui:Button Content="立即重建 NTFS 索引"
+                                            <ui:Button Content="立即重建索引"
                                                        Appearance="Primary"
                                                        Icon="{ui:SymbolIcon ArrowSync24}"
                                                        Click="OnReindexClick"
                                                        Margin="0,0,10,8" />
-                                            <ui:Button Content="安装免 UAC 计划任务"
+                                            <ui:Button Content="安装索引计划任务"
                                                        Icon="{ui:SymbolIcon ShieldCheckmark24}"
                                                        Click="OnInstallTaskClick"
                                                        IsEnabled="{Binding CanManageElevatedTask}"

@@ -13,9 +13,9 @@ const { theme } = useData<SnapFindThemeConfig>()
     <div class="hero-copy">
       <a class="hero-pill" :href="withBase('/changelog')">
         <span class="dot" />
-        <span>v0.9 预览版</span>
+        <span>0.9.1 预览版</span>
         <span class="sep" />
-        <span>插件生态与 settings.jsonc 已上线</span>
+        <span>文件预览与常用工具</span>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </a>
       <h1 class="hero-title">
@@ -23,15 +23,15 @@ const { theme } = useData<SnapFindThemeConfig>()
         <span class="accent">打字即达。</span>
       </h1>
       <p class="hero-lead">
-        SnapFind 是免费开源的 Windows 效率启动器：双进程架构不卡死资源管理器，200&nbsp;万文件毫秒直达，原生中文拼音与<span class="nw">首字母——</span><wbr />Listary 的现代替代。
+        输入文件名、拼音或首字母，找到本机文件和应用。按一下制表键，在结果旁预览文件，或选择定位、复制路径等快捷动作。
       </p>
       <div class="hero-actions">
         <a class="sf-btn sf-btn-primary" :href="theme.releases" target="_blank" rel="noopener">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.2H0zm7.3-1L16 0v7.5H7.3zM0 8.3h6.5v6.3L0 13.7zm7.3 0H16V16l-8.7-1.2z" /></svg>
-          下载 Windows 版
+          {{ theme.repo ? '查看可下载版本' : '查看安装说明' }}
         </a>
-        <a class="sf-btn sf-btn-ghost" :href="withBase('/guide/getting-started')">
-          阅读文档
+        <a class="sf-btn sf-btn-ghost" :href="withBase('/guide/search-syntax')">
+          搜索与预览
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </a>
       </div>

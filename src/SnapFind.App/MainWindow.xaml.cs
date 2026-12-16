@@ -3,21 +3,26 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using SnapFind.App.Behaviors;
 using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
+using SnapFind.Core.Search;
 using SnapFind.Core.Settings;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
+using SnapFind.Platform.Win32.Hooks;
 
 namespace SnapFind.App;
 
 public partial class MainWindow : Window, IDisposable, IResizeGripHost
 {
-    // Window sizes include the transparent shadow margin (SoftShadowDecorator padding 32 left/right in XAML).
-    private const double DefaultWidth = 764;
-    private const double MinWindowWidth = 620;
+    // 沿用原布局文件的外框坐标，读写时换算为实际卡片尺寸，避免旧版位置偏移或反复缩小。
+    private const double LegacyMarginX = 32;
+    private const double LegacyMarginTop = 24;
+    private const double DefaultWidth = 700;
+    private const double MinWindowWidth = 556;
     private const double DefaultResultsHeight = 388;
     private const double MinResultsHeight = 160;
 
@@ -26,6 +31,12 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     private readonly WindowLayoutStore? _layoutStore;
     private readonly GlobalHotKeyHost _hotKeyHost = new();
     private readonly SystemTrayIconHost _trayHost = new();
+    private readonly DispatcherTimer _foregroundCheck = new(DispatcherPriority.Input)
+    {
+        Interval = TimeSpan.FromMilliseconds(120)
+    };
+    private DispatcherOperation? _deactivationCheck;
+    private LauncherActionItem? _pressedAction;
     private bool? _trayIconIsDark;
     private HwndSource? _hwndSource;
     private nint _hwnd;
@@ -52,11 +63,27 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.RequestHide += HideLauncher;
         _themeManager.ThemeChanged += OnThemeChanged;
-        _hotKeyHost.HotKeyPressed += ToggleLauncher;
+        _hotKeyHost.HotKeyPressed += () =>
+        {
+            if (PreviewRegisteredHotKey is { } preview) preview(_hotKeyHost.ActiveHotKeyLabel);
+            else ToggleLauncher();
+        };
         _trayHost.LeftClick += () => ShowLauncher();
         _trayHost.RightClick += ShowTrayContextMenu;
+        ActionsList.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            // 鼠标抬起时的点击次数不可靠，按下时就排除连击和空白区域。
+            _pressedAction = e.ClickCount == 1 ? ActionAt(e) : null;
+        };
+        _foregroundCheck.Tick += (_, _) => CheckLauncherForeground();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) StopWatchingFocus();
+        };
     }
 
+    internal LauncherFocusGuard LauncherFocus { get; } = new();
+    internal Action<string>? PreviewRegisteredHotKey { get; set; }
     public string PreferredHotKeyPreset { get; private set; }
     public event Action? RequestOpenSettings;
     public event Action<ThemeColorMode>? RequestChangeColorMode;
@@ -84,21 +111,25 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
         PlaceLauncher();
         _vm.RefreshInitialHotItems();
-        SearchBox.Focus();
     }
 
-    public void ApplyHotKeyPreset(string preset)
+    internal bool TryApplyHotKey(string preset, Action? persist)
     {
-        PreferredHotKeyPreset = preset;
-        if (_hwnd == 0) return;
-        _hotKeyHost.Register(_hwnd, preset);
+        if (!_hotKeyHost.TryReplace(_hwnd, preset, persist)) return false;
+        PreferredHotKeyPreset = _hotKeyHost.ActiveHotKeyLabel;
         _vm.HotKeyHint = _hotKeyHost.ActiveHotKeyLabel;
         _trayHost.UpdateTooltip($"SnapFind ({_hotKeyHost.ActiveHotKeyLabel})");
+        return true;
     }
 
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
+        if (LauncherFocus.IsWatching && LauncherFocusGuard.ForegroundWindow == _hwnd)
+        {
+            CheckLauncherForeground();
+        }
+
         SearchBox.Focus();
         SearchBox.SelectAll();
     }
@@ -106,9 +137,14 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
-        if (!_allowClose && IsVisible)
+        if (LauncherFocus.IsWatching && _deactivationCheck is null)
         {
-            HideLauncher();
+            // 等前台切换完成，避免将自有弹窗或唤醒过程中的短暂失活当成外部切换。
+            _deactivationCheck = Dispatcher.InvokeAsync(() =>
+            {
+                _deactivationCheck = null;
+                CheckLauncherForeground();
+            }, DispatcherPriority.Input);
         }
     }
 
@@ -129,6 +165,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     public void Dispose()
     {
+        StopWatchingFocus();
         _themeManager.ThemeChanged -= OnThemeChanged;
         _trayHost.Dispose();
         _hotKeyHost.Dispose();
@@ -162,6 +199,13 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (LauncherFocus.ShouldHideForMessage(msg, wParam, lParam))
+        {
+            HideLauncher();
+            handled = true;
+            return 0;
+        }
+
         if (SystemThemeDetector.IsSystemThemeChangeMessage(msg, lParam))
         {
             _themeManager.HandleSystemThemeBroadcast();
@@ -183,7 +227,9 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     public void ToggleLauncher()
     {
-        if (IsVisible && IsActive)
+        if (PreviewRegisteredHotKey is not null) return;
+
+        if (LauncherFocus.IsWatching && LauncherFocusGuard.ForegroundWindow == _hwnd)
         {
             HideLauncher();
         }
@@ -247,6 +293,11 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     public void ShowLauncher(string? prefillQuery = null)
     {
+        if (_allowClose) return;
+
+        StopWatchingFocus();
+        nint originalForeground = LauncherFocusGuard.ForegroundWindow;
+        _vm.LaunchOriginWindow = originalForeground;
         if (prefillQuery is not null)
         {
             _vm.QueryText = prefillQuery;
@@ -261,9 +312,9 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         }
 
         Show();
-        DwmBackdropHelper.ForceActivateWindow(new WindowInteropHelper(this).Handle);
+        DwmBackdropHelper.ForceActivateWindow(_hwnd);
         Activate();
-        SearchBox.Focus();
+        Keyboard.Focus(SearchBox);
         if (prefillQuery is not null)
         {
             SearchBox.CaretIndex = SearchBox.Text.Length;
@@ -274,15 +325,41 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         }
 
         // Re-entering while the exit animation is still running simply reverses it.
-        SurfaceAnimator.Enter(LauncherCard, fromScale: wasVisible ? 0.99 : 0.97, offsetY: wasVisible ? -2 : -10);
+        SurfaceAnimator.Enter(LauncherCard, fromScale: wasVisible ? 0.99 : 0.97, offsetY: 0);
+
+        // 未成功激活时 WPF 不会发出 Deactivated，显示期间独立核对系统前台。
+        _vm.SetLauncherVisible(true);
+        LauncherFocus.Start(_hwnd, originalForeground);
+        _foregroundCheck.Start();
+        CheckLauncherForeground();
+    }
+
+    private void CheckLauncherForeground()
+    {
+        if (LauncherFocus.ShouldHideForForeground(LauncherFocusGuard.ForegroundWindow))
+        {
+            HideLauncher();
+        }
+    }
+
+    private void StopWatchingFocus()
+    {
+        _pressedAction = null;
+        _vm.SetLauncherVisible(false);
+        LauncherFocus.Stop();
+        _foregroundCheck.Stop();
+        _deactivationCheck?.Abort();
+        _deactivationCheck = null;
     }
 
     private void HideLauncher()
     {
+        if (!LauncherFocus.IsWatching) return;
+        StopWatchingFocus();
         _vm.CloseActionMenu();
         if (!IsVisible) return;
 
-        SurfaceAnimator.Exit(LauncherCard, Hide);
+        SurfaceAnimator.Exit(LauncherCard, Hide, offsetY: 0);
     }
 
     /// <summary>Remembered size and position when still on a connected screen; otherwise centered in the upper third.</summary>
@@ -290,13 +367,14 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     {
         LauncherLayout layout = _layoutStore?.Current.Launcher ?? new LauncherLayout();
         Rect work = CurrentWorkArea();
-        Width = Math.Clamp(layout.Width ?? DefaultWidth, MinWindowWidth, Math.Max(MinWindowWidth, work.Width));
+        Width = Math.Clamp(layout.Width - 2 * LegacyMarginX ?? DefaultWidth,
+            MinWindowWidth, Math.Max(MinWindowWidth, work.Width));
         ResultsList.MaxHeight = Math.Clamp(
             layout.ResultsHeight ?? DefaultResultsHeight,
             MinResultsHeight,
             Math.Max(MinResultsHeight, work.Height * 0.75));
 
-        if (layout.Left is { } left && layout.Top is { } top && IsReachable(left, top, Width))
+        if (layout.Left + LegacyMarginX is { } left && layout.Top + LegacyMarginTop is { } top && IsReachable(left, top, Width))
         {
             Left = left;
             Top = top;
@@ -321,7 +399,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
             SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth,
             SystemParameters.VirtualScreenHeight);
-        return virtualScreen.Contains(new Point(left + width / 2.0, top + 50));
+        return virtualScreen.Contains(new Point(left + width / 2.0, top + 30));
     }
 
     private Rect CurrentWorkArea()
@@ -335,9 +413,9 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         {
             Launcher = l.Launcher with
             {
-                Left = includePosition ? Left : l.Launcher.Left,
-                Top = includePosition ? Top : l.Launcher.Top,
-                Width = Width,
+                Left = includePosition ? Left - LegacyMarginX : l.Launcher.Left,
+                Top = includePosition ? Top - LegacyMarginTop : l.Launcher.Top,
+                Width = Width + 2 * LegacyMarginX,
                 ResultsHeight = ResultsList.MaxHeight
             }
         });
@@ -398,40 +476,58 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         {
             ResultsList.ScrollIntoView(_vm.SelectedItem);
         }
+        else if (e.PropertyName == nameof(LauncherViewModel.SelectedAction) && _vm.SelectedAction is not null)
+        {
+            ActionsList.ScrollIntoView(_vm.SelectedAction);
+        }
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        // 菜单切换时焦点可能从动作列表回到输入框，长按回车不能跨过确认步骤。
+        if (e.IsRepeat && key == Key.Enter)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // 动作抽屉打开时，无论焦点在输入框、结果行或动作行，都由窗口统一处理。
+        if (_vm.IsActionMenuOpen)
+        {
+            if (key is Key.Up or Key.Down)
+            {
+                _vm.MoveActionSelection(key == Key.Down ? 1 : -1);
+                e.Handled = true;
+            }
+            else if (key is Key.Escape or Key.Left or Key.Tab)
+            {
+                _vm.CloseActionMenu();
+                SearchBox.Focus();
+                e.Handled = true;
+            }
+            else if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                _ = _vm.ExecuteSelectedActionAsync();
+                if (ActionsList.IsKeyboardFocusWithin) SearchBox.Focus();
+                e.Handled = true;
+            }
+            else if (!_vm.IsProcessActionPending && TryHandleActionShortcuts(e))
+            {
+                return;
+            }
+            else if (key == Key.Enter)
+            {
+                e.Handled = true; // 未匹配的组合键绝不能退回普通回车。
+            }
+        }
+
+        base.OnPreviewKeyDown(e);
     }
 
     private void OnSearchBoxPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (TryHandleActionShortcuts(e))
-        {
-            return;
-        }
-
-        if (_vm.IsActionMenuOpen)
-        {
-            if (e.Key == Key.Down)
-            {
-                _vm.MoveActionSelection(+1);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Up)
-            {
-                _vm.MoveActionSelection(-1);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Enter)
-            {
-                _ = _vm.ExecuteSelectedActionAsync();
-                e.Handled = true;
-            }
-            else if (e.Key is Key.Escape or Key.Left or Key.Tab)
-            {
-                _vm.CloseActionMenu();
-                e.Handled = true;
-            }
-
-            return;
-        }
+        if (_vm.IsActionMenuOpen || TryHandleActionShortcuts(e)) return;
 
         if (e.Key == Key.Tab && _vm.SelectedItem is not null)
         {
@@ -462,8 +558,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         }
         else if (e.Key == Key.Enter)
         {
-            bool reveal = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
-            _ = _vm.ExecuteSelectedAsync(reveal);
+            if (Keyboard.Modifiers == ModifierKeys.None) _ = _vm.ExecuteSelectedAsync();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -483,12 +578,9 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     private void OnResultsPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (TryHandleActionShortcuts(e))
-        {
-            return;
-        }
+        if (_vm.IsActionMenuOpen || TryHandleActionShortcuts(e)) return;
 
-        if (e.Key is Key.Tab or Key.Right && _vm.SelectedItem is not null && !_vm.IsActionMenuOpen)
+        if (e.Key is Key.Tab or Key.Right && _vm.SelectedItem is not null)
         {
             _vm.OpenActionMenu();
             e.Handled = true;
@@ -497,29 +589,12 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
         if (e.Key == Key.Enter)
         {
-            if (_vm.IsActionMenuOpen)
-            {
-                _ = _vm.ExecuteSelectedActionAsync();
-            }
-            else
-            {
-                bool reveal = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
-                _ = _vm.ExecuteSelectedAsync(reveal);
-            }
-
+            if (Keyboard.Modifiers == ModifierKeys.None) _ = _vm.ExecuteSelectedAsync();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
-            if (_vm.IsActionMenuOpen)
-            {
-                _vm.CloseActionMenu();
-            }
-            else
-            {
-                HideLauncher();
-            }
-
+            HideLauncher();
             e.Handled = true;
         }
     }
@@ -543,28 +618,21 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         }
     }
 
+    private LauncherActionItem? ActionAt(MouseButtonEventArgs e)
+        => e.OriginalSource is DependencyObject hit
+            && ItemsControl.ContainerFromElement(ActionsList, hit) is ListBoxItem item
+            ? item.DataContext as LauncherActionItem
+            : null;
+
     private void OnActionListClick(object sender, MouseButtonEventArgs e)
     {
-        if (_vm.SelectedAction is not null)
+        LauncherActionItem? pressed = _pressedAction;
+        _pressedAction = null;
+        if (pressed is not null && ReferenceEquals(pressed, _vm.SelectedAction) && ReferenceEquals(pressed, ActionAt(e)))
         {
+            e.Handled = true;
             _ = _vm.ExecuteSelectedActionAsync();
             SearchBox.Focus();
-        }
-    }
-
-    private void OnActionsPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            _ = _vm.ExecuteSelectedActionAsync();
-            SearchBox.Focus();
-            e.Handled = true;
-        }
-        else if (e.Key is Key.Escape or Key.Left or Key.Tab)
-        {
-            _vm.CloseActionMenu();
-            SearchBox.Focus();
-            e.Handled = true;
         }
     }
 
@@ -574,6 +642,16 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
         ModifierKeys mods = Keyboard.Modifiers;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (key == Key.Enter && mods == ModifierKeys.Control)
+        {
+            if (_vm.SelectedItem.IsFileSystemItem && !_vm.SelectedItem.Source.DelegatesExecution)
+            {
+                _ = _vm.ExecuteActionAsync("reveal");
+            }
+            e.Handled = true;
+            return true;
+        }
 
         if (key == Key.Enter && mods == (ModifierKeys.Control | ModifierKeys.Shift))
         {
@@ -615,6 +693,12 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
 
     private void OnResultDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (_vm.IsProcessActionPending || e.OriginalSource is not DependencyObject hit
+            || ItemsControl.ContainerFromElement(ResultsList, hit) is not ListBoxItem)
+        {
+            return;
+        }
+
         _ = _vm.ExecuteSelectedAsync();
     }
 

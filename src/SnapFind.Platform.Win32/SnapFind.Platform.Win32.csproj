@@ -4,4 +4,7 @@
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SnapFind.Core.Tests" />
+  </ItemGroup>
 </Project>

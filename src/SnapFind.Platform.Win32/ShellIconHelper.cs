@@ -12,7 +12,11 @@ public sealed class ShellIconHelper : IDisposable
     private static readonly TimeSpan HardTimeout = TimeSpan.FromMilliseconds(200);
     private readonly SemaphoreSlim _concurrency = new(2, 2);
 
-    public async Task<nint> ExtractIconHandleAsync(string fullPath, bool isDir, CancellationToken cancellationToken = default)
+    public Task<nint> ExtractIconHandleAsync(string fullPath, bool isDir, CancellationToken cancellationToken = default)
+        => ExtractIconHandleAsync(fullPath, isDir, false, cancellationToken);
+
+    public async Task<nint> ExtractIconHandleAsync(string fullPath, bool isDir, bool applicationShortcut,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(fullPath) || fullPath.StartsWith(@"\\", StringComparison.Ordinal))
         {
@@ -24,12 +28,14 @@ public sealed class ShellIconHelper : IDisposable
             return 0;
         }
 
-        try
+        Task<nint> task = Task.Run(() =>
         {
-            Task<nint> task = Task.Run(() =>
+            try
             {
                 var info = new Win32Native.ShFileInfoW();
-                uint flags = Win32Native.ShgfiIcon | Win32Native.ShgfiLargeIcon;
+                // 应用只取系统图像列表中的原图，保留自定义图标，无需解析或执行快捷方式。
+                uint flags = applicationShortcut ? Win32Native.ShgfiSysIconIndex : Win32Native.ShgfiIcon;
+                flags |= Win32Native.ShgfiLargeIcon;
                 uint attrs = isDir ? Win32Native.FileAttributeDirectory : Win32Native.FileAttributeNormal;
 
                 if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
@@ -44,18 +50,30 @@ public sealed class ShellIconHelper : IDisposable
                     (uint)Marshal.SizeOf<Win32Native.ShFileInfoW>(),
                     flags);
 
-                return res != 0 ? info.hIcon : 0;
-            }, CancellationToken.None);
+                if (res == 0) return (nint)0;
+                const uint transparent = 1;
+                return applicationShortcut ? Win32Native.ImageList_GetIcon(res, info.iIcon, transparent) : info.hIcon;
+            }
+            finally
+            {
+                try { _concurrency.Release(); }
+                catch (ObjectDisposedException) { /* 应用退出时仍有系统图标查询在运行。 */ }
+            }
+        }, CancellationToken.None);
 
+        try
+        {
             return await task.WaitAsync(HardTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
+            // 超时或取消只结束等待，稍后系统返回的句柄仍须释放。
+            _ = task.ContinueWith(static t =>
+            {
+                if (t.IsCompletedSuccessfully) DestroyIconHandle(t.Result);
+                else _ = t.Exception;
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return 0;
-        }
-        finally
-        {
-            _concurrency.Release();
         }
     }
 

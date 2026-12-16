@@ -119,7 +119,8 @@ public static class ThemeFileParser
     public static IReadOnlyList<string> RequiredTokenKeys { get; } = Tokens.Where(t => t.Required).Select(t => t.Key).ToArray();
 
     /// <summary>Additional token keys a palette block may contain.</summary>
-    public static IReadOnlyList<string> OptionalTokenKeys { get; } = Tokens.Where(t => !t.Required).Select(t => t.Key).ToArray();
+    public static IReadOnlyList<string> OptionalTokenKeys { get; } = Tokens.Where(t => !t.Required).Select(t => t.Key)
+        .Append("resultBadges").ToArray();
 
     /// <summary>
     /// Parses one theme file. <paramref name="themeId"/> is the name of the folder that holds it; a declared
@@ -265,6 +266,22 @@ public static class ThemeFileParser
             };
         }
 
+        var badgeColors = new JsonObject();
+        foreach (string component in new[] { "foreground", "background", "border" })
+        {
+            badgeColors[component] = new JsonObject { ["type"] = "string", ["pattern"] = ColorPattern };
+        }
+
+        tokenProps["resultBadges"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["description"] = "搜索类型标签，支持内置类型、plugin:插件标识、type:插件标识:类型标识",
+            ["additionalProperties"] = new JsonObject
+            {
+                ["type"] = "object", ["properties"] = badgeColors, ["additionalProperties"] = false
+            }
+        };
+
         var palette = new JsonObject
         {
             ["type"] = "object",
@@ -373,7 +390,38 @@ public static class ThemeFileParser
             palette = token.Apply(palette, raw!);
         }
 
-        return palette;
+        if (!element.TryGetProperty("resultBadges", out JsonElement badges)) return palette;
+        if (badges.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add($"{mode}.resultBadges 必须是对象");
+            return palette;
+        }
+
+        var colors = new Dictionary<string, ResultBadgeColors>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty badge in badges.EnumerateObject())
+        {
+            string path = $"{mode}.resultBadges.{badge.Name}";
+            if (string.IsNullOrWhiteSpace(badge.Name) || badge.Value.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"{path} 必须为有名称的颜色对象");
+                continue;
+            }
+
+            foreach (JsonProperty component in badge.Value.EnumerateObject())
+            {
+                if (component.Name is not ("foreground" or "background" or "border")
+                    || component.Value.ValueKind != JsonValueKind.String || !IsValidColor(component.Value.GetString()))
+                {
+                    errors.Add($"{path}.{component.Name} 不是有效的标签颜色");
+                }
+            }
+
+            string? Read(string key) => badge.Value.TryGetProperty(key, out JsonElement value)
+                && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            colors[badge.Name] = new(Read("foreground"), Read("background"), Read("border"));
+        }
+
+        return palette with { ResultBadges = colors };
     }
 
     private static ThemeMetrics? ReadMetrics(JsonElement element, List<string> errors)

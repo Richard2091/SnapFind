@@ -84,7 +84,7 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
         {
             SurfaceAnimator.PrepareForShow(ShadowHost);
             Show();
-            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.985, offsetX: -12, offsetY: 0, origin: new Point(0, 0.5));
+            SurfaceAnimator.Enter(ShadowHost, fromScale: 0.985, offsetY: 0, origin: new Point(0, 0.5));
         }
 
         if (_hwnd != 0)
@@ -113,17 +113,17 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 
     private void ApplyDockBounds(DockLayoutResult dock)
     {
-        // The dock rect is the visible card; the window adds the transparent shadow margin around it.
+        // The actual window fills the dock rect. Only the detached shadow extends into the gap.
         _dock = dock;
         Thickness pad = dock.DockedOnLeft
             ? new Thickness(OuterPad, 18, FacingPad, 30)
             : new Thickness(FacingPad, 18, OuterPad, 30);
 
         ShadowHost.Padding = pad;
-        Left = dock.LeftDip - pad.Left;
-        Top = dock.TopDip - pad.Top;
-        Width = dock.WidthDip + pad.Left + pad.Right;
-        Height = dock.HeightDip + pad.Top + pad.Bottom;
+        Left = dock.LeftDip;
+        Top = dock.TopDip;
+        Width = dock.WidthDip;
+        Height = dock.HeightDip;
 
         // Only the edge away from the dialog resizes (width only): height and position follow the dialog.
         LeftResizeGrip.Visibility = dock.DockedOnLeft ? Visibility.Visible : Visibility.Collapsed;
@@ -152,14 +152,13 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
         // Dragging the outer edge outward widens the card; the dialog-facing edge stays put.
         double travel = dock.DockedOnLeft ? -totalDelta.X : totalDelta.X;
         double cardWidth = Math.Round(DockLayoutCalculator.ClampSidebarWidth(_resizeStartCardWidth + travel));
-        Thickness pad = ShadowHost.Padding;
         if (dock.DockedOnLeft)
         {
             Left = _resizeStartLeft + (_resizeStartCardWidth - cardWidth);
         }
 
-        Width = cardWidth + pad.Left + pad.Right;
-        _dock = dock with { LeftDip = Left + pad.Left, WidthDip = cardWidth };
+        Width = cardWidth;
+        _dock = dock with { LeftDip = Left, WidthDip = cardWidth };
     }
 
     void IResizeGripHost.EndGripResize(ResizeEdges edges)

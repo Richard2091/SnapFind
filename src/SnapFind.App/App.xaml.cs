@@ -98,7 +98,9 @@ public partial class App : Application, IDisposable
         _windowLayout.Load();
 
         _settingsStore = new AppSettingsStore(paths.SettingsFilePath, paths.LegacySettingsFilePath);
-        _currentSettings = _settingsStore.Load();
+        // 安装器和系统设置均可独立更改登录启动项。读取失败时保留配置。
+        _currentSettings = _settingsStore.Load(StartupRegistrationHelper.TryGetEnabled(out bool registered) ? registered : null);
+
         MotionTokens.SetUserPreference(_currentSettings.EnableAnimations);
 
         if (_settingsStore.LastLoadError is { } loadError)
@@ -149,7 +151,7 @@ public partial class App : Application, IDisposable
         var pluginContext = new AppPluginContext(paths.DataDirectory);
         var appsPlugin = new AppsPlugin();
         var calcPlugin = new CalcPlugin();
-        var sysPlugin = new SystemCommandsPlugin();
+        var sysPlugin = new SystemCommandsPlugin(() => _currentSettings.DisabledCommonTools, () => _extensionPlugins?.CommonTools);
 
         _ = Task.WhenAll(
             appsPlugin.InitializeAsync(pluginContext),
@@ -165,7 +167,8 @@ public partial class App : Application, IDisposable
             sortingProvider: () => _currentSettings.Sorting,
             timestamps: _timestampCache)
         {
-            EmptyQueryRecentLimit = _currentSettings.LauncherRecentCount
+            EmptyQueryRecentLimit = _currentSettings.LauncherRecentCount,
+            LauncherResultLimit = _currentSettings.LauncherResultLimit
         };
         _orchestrator = orchestrator;
         orchestrator.PluginCircuitOpened += (id, message) =>
@@ -186,7 +189,9 @@ public partial class App : Application, IDisposable
             pipeName,
             _staWorker.GetRecentDegradationLogs,
             () => _currentSettings.FavoriteFolders,
-            BuildPluginDiagnostics);
+            BuildPluginDiagnostics,
+            explorerService,
+            new RunningApplicationService(_staWorker));
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
         _viewModel.RequestOpenSettings += OpenSettingsWindow;
@@ -239,6 +244,7 @@ public partial class App : Application, IDisposable
         _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
         _inputHooks = new LowLevelInputHookHost(blankHitTester)
         {
+            LauncherFocus = _mainWindow.LauncherFocus,
             EnableDoubleCtrlHotKey = _currentSettings.EnableDoubleCtrlHotKey,
             EnableExplorerDirectTyping = _currentSettings.EnableExplorerDirectTyping,
             EnableBlankSpaceDoubleClick = _currentSettings.EnableBlankSpaceDoubleClick
@@ -408,8 +414,15 @@ public partial class App : Application, IDisposable
                     report(message);
                 },
                 () => _viewModel is not null ? _viewModel.BuildDiagnosticReportAsync() : Task.FromResult(string.Empty),
-                _themeCatalog?.ThemesDirectory);
+                _themeCatalog?.ThemesDirectory,
+                () => _extensionPlugins?.CommonTools.Tools ?? CommonToolRegistry.BuiltIns);
             _settingsWindow = new SettingsWindow(_settingsViewModel, _themeManager, _windowLayout);
+            _settingsWindow.LauncherRecorder.RecordingChanged += recording =>
+            {
+                if (_inputHooks is not null) _inputHooks.RecordingHotKey = recording;
+                if (_mainWindow is not null)
+                    _mainWindow.PreviewRegisteredHotKey = recording ? _settingsWindow.LauncherRecorder.PreviewCombination : null;
+            };
         }
 
         _settingsWindow.ShowAndActivate();
@@ -486,6 +499,11 @@ public partial class App : Application, IDisposable
 
             _extensionPlugins = set;
             _orchestrator?.SetExtensionPlugins(set.Plugins);
+            _settingsViewModel?.RefreshAll();
+            if (set.ResultTypes.Count > 0 || set.Plugins.Count > 0)
+            {
+                _viewModel?.NotifyExtensionsLoaded(set.ResultTypes);
+            }
 
             int failed = set.Reports.Count(r => r.State == PluginLoadState.Failed);
             if (failed > 0)
@@ -533,8 +551,36 @@ public partial class App : Application, IDisposable
     private void ApplySettings(AppSettings updated, bool persist)
     {
         AppSettings previous = _currentSettings;
+        bool hotKeyChanged = previous.HotKeyPreset != updated.HotKeyPreset;
+        string? hotKeyError = null;
+        if (hotKeyChanged && _mainWindow is not null)
+        {
+            try
+            {
+                if (!GlobalHotKeyHost.TryParseHotKeyPreset(updated.HotKeyPreset, out _, out _, out string label))
+                    hotKeyError = "此组合不可用，已保留原快捷键";
+                else
+                {
+                    updated = updated with { HotKeyPreset = label };
+                    if (!_mainWindow.TryApplyHotKey(label, persist ? () => _settingsStore!.Save(updated) : null))
+                        hotKeyError = "快捷键已被占用或系统不允许注册，已保留原快捷键";
+                }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                hotKeyError = "无法保存设置，已保留原快捷键";
+            }
+
+            if (hotKeyError is not null)
+            {
+                ReportStatus(hotKeyError);
+                if (persist) return;
+                updated = updated with { HotKeyPreset = previous.HotKeyPreset };
+            }
+        }
+
         _currentSettings = updated;
-        if (persist)
+        if (persist && (!hotKeyChanged || _mainWindow is null))
         {
             try
             {
@@ -549,11 +595,6 @@ public partial class App : Application, IDisposable
         MotionTokens.SetUserPreference(updated.EnableAnimations);
 
         _themeManager?.SetTheme(updated.ThemeId, updated.ColorMode);
-
-        if (!string.Equals(previous.HotKeyPreset, updated.HotKeyPreset, StringComparison.OrdinalIgnoreCase))
-        {
-            _mainWindow?.ApplyHotKeyPreset(updated.HotKeyPreset);
-        }
 
         if (_inputHooks is not null)
         {
@@ -585,10 +626,12 @@ public partial class App : Application, IDisposable
             StartupRegistrationHelper.SetEnabled(updated.LaunchAtStartup);
         }
 
-        if (previous.LauncherRecentCount != updated.LauncherRecentCount && _orchestrator is not null)
+        if ((previous.LauncherRecentCount != updated.LauncherRecentCount ||
+             previous.LauncherResultLimit != updated.LauncherResultLimit ||
+             !previous.DisabledCommonTools.SequenceEqual(updated.DisabledCommonTools, StringComparer.OrdinalIgnoreCase)) && _orchestrator is not null)
         {
             _orchestrator.EmptyQueryRecentLimit = updated.LauncherRecentCount;
-            _viewModel?.RefreshInitialHotItems();
+            _viewModel?.UpdateResultLimit(updated.LauncherResultLimit);
         }
 
         bool pluginSettingsChanged =
@@ -599,6 +642,7 @@ public partial class App : Application, IDisposable
         if (!persist)
         {
             _settingsViewModel?.RefreshAll();
+            if (hotKeyError is not null) return;
             _viewModel?.ShowTransientStatus(pluginSettingsChanged
                 ? "已应用 settings.jsonc 的修改；插件启用/触发词变更将在重启 SnapFind 后生效"
                 : "已应用 settings.jsonc 的外部修改");

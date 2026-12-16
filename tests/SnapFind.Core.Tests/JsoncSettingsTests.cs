@@ -27,6 +27,43 @@ public sealed class JsoncSettingsTests : IDisposable
 
     private static string Crlf(string text) => text.ReplaceLineEndings("\r\n");
 
+    [Fact]
+    public void ResultLimit_RoundTripsAndClampsWithoutChangingRecentCount()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        using var store = new AppSettingsStore(path);
+        Assert.Equal(50, store.Load().LauncherResultLimit);
+        store.Save(new AppSettings { LauncherResultLimit = 5, LauncherRecentCount = 23 });
+        Assert.Equal(5, store.Load().LauncherResultLimit);
+        Assert.Equal(23, store.Load().LauncherRecentCount);
+        Assert.Contains("resultLimit", File.ReadAllText(store.SchemaFilePath), StringComparison.Ordinal);
+        foreach ((string input, int expected) in new[] { ("-1", 1), ("0", 1), ("999", 50), ("null", 50), ("1.3", 50), ("\"错误\"", 50) })
+        {
+            File.WriteAllText(path, "{\"search\":{\"resultLimit\":" + input + "}}");
+            Assert.Equal(expected, store.Load().LauncherResultLimit);
+        }
+    }
+
+    [Fact]
+    public void CommonTools_DefaultsOnForExistingSettings_AndRoundTrips()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, """{"search":{"recentCount":3}}""");
+        using var store = new AppSettingsStore(path);
+        AppSettings current = store.Load();
+        Assert.Empty(current.DisabledCommonTools);
+        store.Save(current with { DisabledCommonTools = ["cmd", "plugin:removed:test"] });
+        Assert.Equal(["cmd", "plugin:removed:test"], store.Load().DisabledCommonTools);
+        Assert.Equal(3, store.Load().LauncherRecentCount);
+        Assert.Contains("disabledCommonTools", File.ReadAllText(store.SchemaFilePath), StringComparison.Ordinal);
+        File.WriteAllText(path, """{"search":{"commonTools":false}}""");
+        AppSettings legacy = store.Load();
+        Assert.Equal(11, legacy.DisabledCommonTools.Count);
+        store.Save(legacy with { DisabledCommonTools = legacy.DisabledCommonTools.Where(id => id != "cmd").ToArray() });
+        Assert.DoesNotContain("cmd", store.Load().DisabledCommonTools);
+        Assert.Contains("cmda", store.Load().DisabledCommonTools);
+    }
+
     private static JsonNode? ParseJsonc(string text)
         => JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
 

@@ -38,10 +38,10 @@ export interface ProductTheme {
 export const productThemes: ProductTheme[] = [
   {
     id: 'obsidian-fluent',
-    label: 'Obsidian Fluent',
+    label: '曜石蓝',
     tag: '默认',
-    description: 'SnapFind 默认主题：沉稳的曜石底色与 Fluent 蓝强调色，Acrylic 毛玻璃材质。',
-    radius: 10,
+    description: '深色模式采用曜石底色，蓝色高亮突出匹配关键词。',
+    radius: 14,
     light: {
       WindowBg: '#FBFFFFFF',
       BorderTopLeft: '#FFFFFFFF',
@@ -89,10 +89,10 @@ export const productThemes: ProductTheme[] = [
   },
   {
     id: 'win11-mica',
-    label: 'Win11 Mica',
-    tag: 'Win11 推荐',
-    description: '原生 Fluent 2 美学与 Mica 柔和底色，系统 8px 圆角，安静克制。',
-    radius: 8,
+    label: '柔和云母',
+    tag: '柔和',
+    description: '柔和底色搭配靛蓝色选中标记。',
+    radius: 14,
     light: {
       WindowBg: '#FBF5F6FA',
       BorderTopLeft: '#E6FFFFFF',
@@ -140,10 +140,10 @@ export const productThemes: ProductTheme[] = [
   },
   {
     id: 'win10-classic',
-    label: 'Win10 Acrylic',
+    label: '经典磨砂',
     tag: '经典',
-    description: '经典 Win10 Acrylic 磨砂、小圆角与利落边框，熟悉又高效。',
-    radius: 4,
+    description: '石墨色背景和清晰的边框。',
+    radius: 14,
     light: {
       WindowBg: '#F7F3F5F9',
       BorderTopLeft: '#E6FFFFFF',
@@ -191,10 +191,10 @@ export const productThemes: ProductTheme[] = [
   },
   {
     id: 'liquid-glass',
-    label: 'Liquid Glass',
-    tag: '液态玻璃',
-    description: 'DWM 硬件毛玻璃底座叠加对角折光亮边与顶部内高光，通透而有层次。',
-    radius: 12,
+    label: '液态玻璃',
+    tag: '通透',
+    description: '用渐变亮边与顶部高光表现玻璃质感。',
+    radius: 14,
     light: {
       WindowBg: '#EEF0F8FF',
       BorderTopLeft: '#FFFFFFFF',
@@ -258,6 +258,8 @@ export function wpfColor(hex: string): string {
 export function paletteVars(theme: ProductTheme, dark: boolean): Record<string, string> {
   const p = dark ? theme.dark : theme.light
   return {
+    'color-scheme': dark ? 'dark' : 'light',
+    '--lw-icon-tile': dark ? '#ffffff12' : '#0f172a0c',
     '--lw-bg': wpfColor(p.WindowBg),
     '--lw-edge-a': wpfColor(p.BorderTopLeft),
     '--lw-edge-b': wpfColor(p.BorderMid),

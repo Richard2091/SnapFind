@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
+using SnapFind.App.Views;
 using SnapFind.Core.Themes;
 
 namespace SnapFind.App.Services;
@@ -25,6 +26,8 @@ public static class ThemeResourceBuilder
         dict["SfTextSecondaryBrush"] = CreateFrozenBrush(p.TextSecondary);
         dict["SfTextMutedBrush"] = CreateFrozenBrush(p.TextMuted);
         dict["SfAccentBrush"] = CreateFrozenBrush(p.Accent);
+        // WPF-UI looks up this brush dynamically for keyboard focus, including control templates.
+        dict["KeyboardFocusBorderColorBrush"] = SystemParameters.HighContrast ? SystemColors.HighlightBrush : dict["SfAccentBrush"];
         dict["SfAccentSoftBgBrush"] = CreateFrozenBrush(p.AccentSoftBg);
         dict["SfAccentBorderBrush"] = CreateFrozenBrush(p.AccentBorder);
         dict["SfSelectionBrush"] = CreateFrozenBrush(p.SelectionBrush);
@@ -34,6 +37,7 @@ public static class ThemeResourceBuilder
         dict["SfInputBorderBrush"] = CreateFrozenBrush(p.InputBorder);
         dict["SfBadgeBgBrush"] = CreateFrozenBrush(p.BadgeBg);
         dict["SfBadgeBorderBrush"] = CreateFrozenBrush(p.BadgeBorder);
+        dict["SfResultBadges"] = BuildResultBadges(p, isDark);
         dict["SfFooterBgBrush"] = CreateFrozenBrush(p.FooterBg);
         dict["SfDividerBrush"] = CreateFrozenBrush(p.Divider);
         dict["SfScrollThumbBrush"] = CreateFrozenBrush(p.ScrollThumb);
@@ -54,7 +58,7 @@ public static class ThemeResourceBuilder
         dict["SfKbdBgBrush"] = CreateFrozenBrush(isDark ? "#15FFFFFF" : "#0B0F172A");
         dict["SfKbdBorderBrush"] = CreateFrozenBrush(isDark ? "#26FFFFFF" : "#1C0F172A");
         // Alpha = peak intensity of the soft key shadow (SoftShadowDecorator); it fades to 0 with distance.
-        dict["SfShadowColor"] = ParseColor(isDark ? "#6B000000" : "#2E0F172A");
+        dict["SfShadowColor"] = ParseColor(isDark ? "#6B000000" : "#38000000");
         dict["SfSuccessBrush"] = CreateFrozenBrush(isDark ? "#34D399" : "#059669");
         dict["SfDangerBrush"] = CreateFrozenBrush(isDark ? "#F87171" : "#DC2626");
         dict["SfSpecularSheenBrush"] = CreateSpecularSheenBrush(p.SpecularHighlight ?? (isDark ? "#38FFFFFF" : "#AAFFFFFF"));
@@ -94,6 +98,49 @@ public static class ThemeResourceBuilder
             error = ex.Message;
             return false;
         }
+    }
+
+    private static Dictionary<string, ResultBadgeBrushes> BuildResultBadges(ThemePaletteSpec p, bool dark)
+    {
+        var result = new Dictionary<string, ResultBadgeBrushes>(StringComparer.OrdinalIgnoreCase);
+        void Add(string kind, string lightText, string lightFill, string darkText, string darkFill)
+        {
+            string text = dark ? darkText : lightText;
+            Color color = ParseColor(text);
+            var border = new SolidColorBrush(WithAlpha(color, dark ? (byte)0x4C : (byte)0x38));
+            border.Freeze();
+            result[kind] = new(CreateFrozenBrush(text), CreateFrozenBrush(dark ? darkFill : lightFill), border);
+        }
+
+        Add("app",        "#1852A0", "#E8F1FF", "#9CC5FF", "#1C3454");
+        Add("folder",     "#834700", "#FFF1D6", "#FFCE80", "#493317");
+        Add("image",      "#98365F", "#FDE9F1", "#FFABCD", "#502339");
+        Add("video",      "#7030A0", "#F4E9FF", "#DDB3FF", "#402354");
+        Add("audio",      "#A12C32", "#FFEAE8", "#FFAAA8", "#522729");
+        Add("document",   "#1D586F", "#E3F5FC", "#99DBFA", "#183B4C");
+        Add("archive",    "#8D411F", "#FFEDE0", "#FFBA92", "#503022");
+        Add("executable", "#405217", "#F1F6D9", "#C3DD86", "#303D1A");
+        Add("code",       "#006153", "#DBF5EE", "#80E3CB", "#143E38");
+        Add("calc",       "#19633A", "#E1F5E8", "#91E0A6", "#1B402B");
+        Add("system",     "#5344A1", "#EDEAFF", "#BCB4FF", "#332D55");
+        Add("plugin",     "#175E68", "#DFF5F6", "#8EDCE1", "#163B42");
+        Add("file",       "#39526C", "#E9EFF5", "#BDCEE2", "#283746");
+        Add("unknown",    "#505660", "#EDEFF2", "#CBD0DA", "#32353C");
+
+        if (p.ResultBadges is not null)
+        {
+            // 先套用通用颜色，自定义类型未填写的分量可逐项继承。
+            foreach ((string key, ResultBadgeColors colors) in p.ResultBadges.OrderBy(x => x.Key.Contains(':')))
+            {
+                ResultBadgeBrushes parent = ResultBadgeBrushes.Resolve(result, key);
+                result[key] = new(
+                    colors.Foreground is { } text ? CreateFrozenBrush(text) : parent.Foreground,
+                    colors.Background is { } fill ? CreateFrozenBrush(fill) : parent.Background,
+                    colors.Border is { } edge ? CreateFrozenBrush(edge) : parent.Border);
+            }
+        }
+
+        return result;
     }
 
     private static Color ParseColor(string hex)

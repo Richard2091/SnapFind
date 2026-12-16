@@ -63,6 +63,7 @@ public sealed class LowLevelInputHookHost : IDisposable
     private long _activeDialogHwnd;
     private long _miniSearchHwnd;
     private int _miniSearchVisible;
+    private volatile bool _recordingHotKey;
     private bool _disposed;
 
     public LowLevelInputHookHost(ExplorerBlankHitTester hitTester)
@@ -71,9 +72,11 @@ public sealed class LowLevelInputHookHost : IDisposable
     }
 
     public DirectTypeKeyBuffer KeyBuffer => _keyBuffer;
+    public LauncherFocusGuard? LauncherFocus { get; init; }
     public bool EnableExplorerDirectTyping { get; set; } = true;
     public bool EnableBlankSpaceDoubleClick { get; set; } = true;
     public bool EnableDoubleCtrlHotKey { get; set; } = true;
+    public bool RecordingHotKey { get => _recordingHotKey; set => _recordingHotKey = value; }
 
     public event Action<nint>? DirectTypeTriggered;
     public event Action<BlankSpaceDoubleClickEvent>? BlankSpaceDoubleClicked;
@@ -142,6 +145,12 @@ public sealed class LowLevelInputHookHost : IDisposable
 
     private unsafe nint KeyboardHookCallback(int nCode, nint wParam, nint lParam)
     {
+        if (_recordingHotKey)
+        {
+            _doubleCtrl.Reset();
+            return Win32Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+        }
+
         if (nCode >= 0)
         {
             bool isDown = wParam == Win32Native.WmKeyDown || wParam == Win32Native.WmSysKeyDown;
@@ -243,6 +252,12 @@ public sealed class LowLevelInputHookHost : IDisposable
 
     private unsafe nint MouseHookCallback(int nCode, nint wParam, nint lParam)
     {
+        if (nCode >= 0 && wParam is Win32Native.WmLButtonDown or Win32Native.WmRButtonDown
+            or Win32Native.WmMButtonDown or Win32Native.WmXButtonDown)
+        {
+            LauncherFocus?.NotifyPointerDown(((Win32Native.MsLlHookStruct*)lParam)->Pt);
+        }
+
         if (nCode >= 0 && EnableBlankSpaceDoubleClick && wParam == Win32Native.WmLButtonDown)
         {
             var ms = *(Win32Native.MsLlHookStruct*)lParam;

@@ -15,11 +15,13 @@ using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Platform.Win32;
+using SnapFind.Platform.Win32.Explorer;
+using SnapFind.Plugins.SystemCommands;
 using SnapFind.Protocol;
 
 namespace SnapFind.App.ViewModels;
 
-public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
+public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly SearchOrchestrator _orchestrator;
@@ -31,6 +33,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     private readonly Func<IReadOnlyList<string>>? _getDegradationLogs;
     private readonly Func<IReadOnlyList<string>>? _getFavoriteFolders;
     private readonly Func<IReadOnlyList<string>>? _getPluginDiagnostics;
+    private readonly ExplorerWindowService? _explorerService;
 
     private CancellationTokenSource? _searchCts;
     private string _queryText = string.Empty;
@@ -58,7 +61,9 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         string pipeName,
         Func<IReadOnlyList<string>>? getDegradationLogs = null,
         Func<IReadOnlyList<string>>? getFavoriteFolders = null,
-        Func<IReadOnlyList<string>>? getPluginDiagnostics = null)
+        Func<IReadOnlyList<string>>? getPluginDiagnostics = null,
+        ExplorerWindowService? explorerService = null,
+        IRunningApplicationService? runningApplications = null)
     {
         _dispatcher = dispatcher;
         _orchestrator = orchestrator;
@@ -70,6 +75,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         _getDegradationLogs = getDegradationLogs;
         _getFavoriteFolders = getFavoriteFolders;
         _getPluginDiagnostics = getPluginDiagnostics;
+        _explorerService = explorerService;
+        _runningApplications = runningApplications;
 
         _ipcClient.ConnectionStateChanged += OnIpcStateChanged;
         _ipcClient.IndexProgressReceived += OnIndexProgress;
@@ -78,6 +85,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public ObservableCollection<LauncherResultItemVm> Results { get; } = [];
     public ObservableCollection<LauncherActionItem> ActiveActions { get; } = [];
+    public nint LaunchOriginWindow { get; set; }
 
     public string QueryText
     {
@@ -231,6 +239,17 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     public event Action<string>? RequestToggleFavoriteFolder;
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public void UpdateResultLimit(int limit)
+    {
+        _orchestrator.LauncherResultLimit = limit;
+        if (Results.Count > _orchestrator.LauncherResultLimit)
+        {
+            while (Results.Count > _orchestrator.LauncherResultLimit) Results.RemoveAt(Results.Count - 1);
+            if (SelectedItem is null || !Results.Contains(SelectedItem)) SelectedItem = Results[0];
+        }
+        RefreshInitialHotItems();
+    }
+
     public void RefreshInitialHotItems()
     {
         TriggerSearch(_queryText);
@@ -264,6 +283,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public void OpenActionMenu()
     {
+        if (_ending) return;
+        if (IsProcessActionPending) ResetProcessAction();
         LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
         if (item is null) return;
         SelectedItem = item;
@@ -273,8 +294,21 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             item.ItemKey,
             item.IsDir,
             item.SourceKind,
-            isFavorite);
+            isFavorite,
+            item.IsRunning);
 
+        SetActionMenu(item.Title, null, actions);
+        _ = ShowPreviewAsync(item);
+    }
+
+    private void SetActionMenu(string title, string? description, IEnumerable<LauncherActionItem> actions)
+    {
+        ClearPreview();
+        ActionMenuTitle = title;
+        ActionMenuDescription = description;
+        OnPropertyChanged(nameof(ActionMenuTitle));
+        OnPropertyChanged(nameof(ActionMenuDescription));
+        OnPropertyChanged(nameof(IsProcessActionPending));
         ActiveActions.Clear();
         foreach (LauncherActionItem action in actions)
         {
@@ -289,6 +323,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         if (!IsActionMenuOpen) return;
         IsActionMenuOpen = false;
+        ClearPreview();
+        ResetProcessAction();
         ActiveActions.Clear();
         SelectedAction = null;
     }
@@ -323,6 +359,12 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
         if (item is null) return;
+
+        if (IsProcessActionPending || actionId == "end_process")
+        {
+            await ExecuteProcessActionAsync(item, actionId).ConfigureAwait(true);
+            return;
+        }
 
         switch (actionId)
         {
@@ -403,8 +445,43 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task ExecuteSelectedAsync(bool revealInExplorer = false)
     {
+        if (IsProcessActionPending || _ending) return;
         LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
         if (item is null) return;
+
+        if (item.Source is { DelegatesExecution: false, OwnerPlugin: SystemCommandsPlugin commands }
+            && item.ItemKey.StartsWith("sys:tool:", StringComparison.Ordinal))
+        {
+            string id = item.ItemKey["sys:tool:".Length..];
+            if (!commands.IsEnabled(id)) return;
+            if (id.StartsWith("plugin:", StringComparison.Ordinal))
+            {
+                try
+                {
+                    if (item.Source.PluginPayload is null) return;
+                    await commands.ExecuteAsync(item.Source.PluginPayload, null).ConfigureAwait(true);
+                    RequestHide?.Invoke();
+                }
+                catch (Exception)
+                {
+                    ShowTransientStatus($"插件工具“{item.Title}”执行失败，请检查插件状态。");
+                }
+                return;
+            }
+            try
+            {
+                string? folder = CommonToolLauncher.UsesCurrentFolder(item.ItemKey) && _explorerService is not null
+                    ? await _explorerService.GetActiveExplorerPathAsync(LaunchOriginWindow).ConfigureAwait(true)
+                    : null;
+                if (commands.IsEnabled(id) && CommonToolLauncher.Launch(item.ItemKey, folder))
+                    RequestHide?.Invoke();
+            }
+            catch (Win32Exception)
+            {
+                ShowTransientStatus($"无法打开{item.Title}，请检查系统组件是否可用。");
+            }
+            return;
+        }
 
         if (item.ItemKey == "sys:quit")
         {
@@ -502,8 +579,28 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    private void TriggerSearch(string query)
+    private bool _refreshExtensionsOnShow;
+
+    public void NotifyExtensionsLoaded(ResultTypeRegistry types)
     {
+        ResultTypes = types;
+        if (Results.Count == 0 && string.IsNullOrWhiteSpace(QueryText)) return;
+        if (!_launcherVisible)
+        {
+            _refreshExtensionsOnShow = true;
+            return;
+        }
+        TriggerSearch(QueryText, preserveUnchanged: true);
+    }
+
+    private void TriggerSearch(string query, bool preserveUnchanged = false)
+    {
+        _refreshExtensionsOnShow = false;
+        if (!preserveUnchanged)
+        {
+            CloseActionMenu();
+            StopRunningMonitor();
+        }
         CancellationTokenSource? prev = Interlocked.Exchange(ref _searchCts, new CancellationTokenSource());
         prev?.Cancel();
         prev?.Dispose();
@@ -515,7 +612,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             {
                 await _orchestrator.SearchProgressiveAsync(
                     query,
-                    batch => _ = _dispatcher.InvokeAsync(() => ApplyBatch(batch, ct)),
+                    batch => _ = _dispatcher.InvokeAsync(() => ApplyBatch(batch, preserveUnchanged, ct)),
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -525,26 +622,64 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
         }, ct);
     }
 
-    private void ApplyBatch(SearchBatchResult batch, CancellationToken ct)
+    public ResultTypeRegistry ResultTypes { get; set; } = ResultTypeRegistry.Default;
+
+    private bool HasSameResults(IReadOnlyList<UnifiedSearchItem> items)
+    {
+        if (items.Count != Results.Count) return false;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var row = Results[i];
+            var next = items[i];
+            if (!ReferenceEquals(row.Source, next))
+            {
+                // The backend can return the same file as the hot list with a new score and ranges.
+                var prior = row.Source;
+                if (prior.ItemKey != next.ItemKey || prior.Title != next.Title || prior.Subtitle != next.Subtitle ||
+                    prior.IsDir != next.IsDir || prior.SourceKind != next.SourceKind ||
+                    prior.PluginId != next.PluginId || prior.DelegatesExecution != next.DelegatesExecution ||
+                    !ReferenceEquals(prior.OwnerPlugin, next.OwnerPlugin) || prior.PluginPayload != next.PluginPayload ||
+                    prior.MatchRanges.Length != next.MatchRanges.Length) return false;
+                for (int j = 0; j < prior.MatchRanges.Length; j++)
+                    if (!prior.MatchRanges[j].AsSpan().SequenceEqual(next.MatchRanges[j])) return false;
+            }
+            var badge = ResultTypes.Resolve(next);
+            if (row.BadgeKind != badge.Kind || row.BadgeText != badge.Label) return false;
+        }
+        return true;
+    }
+
+    private void ApplyBatch(SearchBatchResult batch, bool preserveUnchanged, CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return;
+        LatencyText = string.IsNullOrWhiteSpace(QueryText)
+            ? string.Empty
+            : $"{batch.ElapsedMs:0.0} ms";
+        if (Results.Count > 0 && (batch.BatchNumber > 1 || preserveUnchanged) && HasSameResults(batch.Items))
+        {
+            // Preserve the exact selection, pending confirmation, preview and pointer targets.
+            if (preserveUnchanged && batch.BatchNumber == 1)
+            {
+                foreach (var row in Results) _ = EnrichItemAsync(row, ct);
+            }
+            return;
+        }
 
-        string? prevKey = SelectedItem?.ItemKey;
+        // A newly completed alias should supersede any file selected for the preceding partial query.
+        string? prevKey = batch.BatchNumber == 1 && batch.Items.Count > 0 && batch.Items[0].OwnerPlugin is SystemCommandsPlugin
+            ? null : SelectedItem?.ItemKey;
         Results.Clear();
 
         foreach (UnifiedSearchItem item in batch.Items)
         {
-            var vm = new LauncherResultItemVm(item);
+            var vm = new LauncherResultItemVm(item, ResultTypes);
             Results.Add(vm);
             _ = EnrichItemAsync(vm, ct);
         }
 
         SelectedItem = Results.FirstOrDefault(r => string.Equals(r.ItemKey, prevKey, StringComparison.OrdinalIgnoreCase))
                        ?? (Results.Count > 0 ? Results[0] : null);
-
-        LatencyText = string.IsNullOrWhiteSpace(QueryText)
-            ? string.Empty
-            : $"{batch.ElapsedMs:0.0} ms";
+        RestartRunningMonitor();
 
         OnPropertyChanged(nameof(HasResults));
         SetEmptyState(Results.Count == 0 && !string.IsNullOrWhiteSpace(QueryText));
@@ -585,7 +720,8 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
             return;
         }
 
-        Task<ImageSource?> iconTask = _iconCache.GetIconAsync(vm.ItemKey, vm.IsDir, ct);
+        Task<ImageSource?> iconTask = _iconCache.GetIconAsync(vm.ItemKey, vm.IsDir,
+            isApplication: !vm.Source.DelegatesExecution && vm.SourceKind == "app", ct);
         Task<FileMetadataResult?> metaTask = _metadataEnricher.GetMetadataAsync(vm.ItemKey, vm.IsDir, ct);
 
         await Task.WhenAll(iconTask, metaTask).ConfigureAwait(false);
@@ -751,6 +887,7 @@ public sealed class LauncherViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
+        SetLauncherVisible(false);
         _ipcClient.ConnectionStateChanged -= OnIpcStateChanged;
         _ipcClient.IndexProgressReceived -= OnIndexProgress;
         _ipcClient.IndexReadyReceived -= OnIndexReady;

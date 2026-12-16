@@ -15,7 +15,10 @@ internal static unsafe partial class Win32Native
     public const int WmLButtonDown = 0x0201;
     public const int WmLButtonUp = 0x0202;
     public const int WmLButtonDblClk = 0x0203;
+    public const int WmRButtonDown = 0x0204;
     public const int WmRButtonUp = 0x0205;
+    public const int WmMButtonDown = 0x0207;
+    public const int WmXButtonDown = 0x020B;
     public const int WmSysKeyDown = 0x0104;
     public const int WmSysKeyUp = 0x0105;
     public const int WmSettingChange = 0x001A;
@@ -57,6 +60,7 @@ internal static unsafe partial class Win32Native
     public const int AccentEnableAcrylicBlurBehind = 4;
 
     public const uint ShgfiIcon = 0x000000100;
+    public const uint ShgfiSysIconIndex = 0x000004000;
     public const uint ShgfiLargeIcon = 0x000000000;
     public const uint ShgfiSmallIcon = 0x000000001;
     public const uint ShgfiUseFileAttributes = 0x000000010;
@@ -91,7 +95,9 @@ internal static unsafe partial class Win32Native
     public const uint SwpNoZOrder = 0x0004;
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpShowWindow = 0x0040;
+    public const uint SwpHideWindow = 0x0080;
     public const uint GwHwndNext = 2;
+    public const uint GwOwner = 4;
 
     public const int SmCxDoubleClk = 36;
     public const int SmCyDoubleClk = 37;
@@ -286,12 +292,21 @@ internal static unsafe partial class Win32Native
         uint cbSizeFileInfo,
         uint uFlags);
 
+    [LibraryImport("comctl32.dll")]
+    public static partial nint ImageList_GetIcon(nint imageList, int index, uint flags);
+
     [LibraryImport("shell32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ShellExecuteExW(ref ShellExecuteInfoW pExecInfo);
 
     [LibraryImport("user32.dll")]
     public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetActiveWindow();
+
+    [LibraryImport("user32.dll")]
+    public static partial nint WindowFromPoint(PointInt point);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

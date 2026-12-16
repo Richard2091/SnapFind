@@ -11,6 +11,8 @@ public sealed record AppSettings
 {
     /// <summary>Upper bound for <see cref="LauncherRecentCount"/> (the launcher never lists more rows than this).</summary>
     public const int MaxLauncherRecentCount = 50;
+    public const int MinLauncherResultLimit = 1;
+    public const int MaxLauncherResultLimit = Search.SearchOrchestrator.MaxDisplayResults;
 
     public string ThemeId { get; init; } = BuiltInThemes.DefaultThemeId;
     public ThemeColorMode ColorMode { get; init; } = ThemeColorMode.System;
@@ -21,6 +23,7 @@ public sealed record AppSettings
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
     public bool EnableAnimations { get; init; } = true;
+    public IReadOnlyList<string> DisabledCommonTools { get; init; } = [];
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
 
     /// <summary>
@@ -28,6 +31,7 @@ public sealed record AppSettings
     /// clamped to <see cref="MaxLauncherRecentCount"/>).
     /// </summary>
     public int LauncherRecentCount { get; init; }
+    public int LauncherResultLimit { get; init; } = MaxLauncherResultLimit;
     /// <summary>Result ordering: type priority + global multi-key rules.</summary>
     public SortingSettings Sorting { get; init; } = new();
 

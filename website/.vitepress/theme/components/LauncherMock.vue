@@ -8,7 +8,7 @@ export interface MockItem {
   /** 需要高亮的字符区间 [start, end)，模拟产品的匹配高亮 */
   marks?: Array<[number, number]>
   subtitle: string
-  badge?: string
+  running?: boolean
   meta?: string
 }
 
@@ -18,12 +18,11 @@ const props = withDefaults(
     query?: string
     items?: MockItem[]
     selected?: number
-    status?: string
     caret?: boolean
     glass?: boolean
     compact?: boolean
   }>(),
-  { query: '', items: () => [], selected: 0, status: '', caret: true, glass: false, compact: false }
+  { query: '', items: () => [], selected: 0, caret: true, glass: false, compact: false }
 )
 
 function segments(item: MockItem) {
@@ -41,6 +40,10 @@ function segments(item: MockItem) {
   return out
 }
 
+const badges = {
+  app: '应用', folder: '目录', pdf: '文档', doc: '文档', xls: '文档',
+  video: '视频', calc: '计算', cmd: '命令', code: '代码'
+}
 const rows = computed(() => props.items.map((item) => ({ item, parts: segments(item) })))
 </script>
 
@@ -54,10 +57,10 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
       </svg>
       <div class="lw-query">
         <span v-if="query" class="lw-query-text">{{ query }}</span>
-        <span v-else class="lw-placeholder">搜索文件、文件夹、应用，或输入 f: / =计算 / &gt;命令</span>
+        <span v-else class="lw-placeholder">搜索文件、文件夹或应用</span>
         <span v-if="caret" class="lw-caret" aria-hidden="true" />
       </div>
-      <span class="lw-scope">全部</span>
+      <span class="lw-scope" aria-hidden="true">⚙</span>
     </div>
     <div class="lw-divider" />
     <ul class="lw-list">
@@ -66,11 +69,14 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
         <span class="lw-icon"><FileGlyph :kind="row.item.kind" /></span>
         <span class="lw-text">
           <span class="lw-title">
-            <template v-for="(p, j) in row.parts" :key="j">
-              <mark v-if="p.hit">{{ p.text }}</mark>
-              <template v-else>{{ p.text }}</template>
-            </template>
-            <span v-if="row.item.badge" class="lw-badge">{{ row.item.badge }}</span>
+            <span class="lw-name">
+              <template v-for="(p, j) in row.parts" :key="j">
+                <mark v-if="p.hit">{{ p.text }}</mark>
+                <template v-else>{{ p.text }}</template>
+              </template>
+            </span>
+            <i v-if="row.item.running" class="lw-dot" title="运行中" />
+            <span class="lw-badge" :class="row.item.kind">{{ badges[row.item.kind] }}</span>
           </span>
           <span class="lw-sub">{{ row.item.subtitle }}</span>
         </span>
@@ -78,12 +84,13 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
       </li>
     </ul>
     <div class="lw-footer">
-      <span class="lw-status"><i class="lw-dot" />{{ status }}</span>
       <span class="lw-keys">
         <kbd>↵</kbd><em>打开</em>
-        <kbd>Tab</kbd><em>动作</em>
+        <kbd>→ / Tab</kbd><em>动作</em>
         <span class="lw-keys-extra"><kbd>Ctrl+↵</kbd><em>定位</em></span>
+        <kbd>Esc</kbd><em>隐藏</em>
       </span>
+      <span class="lw-keys lw-keys-extra"><kbd>Alt+Space</kbd><em>呼出</em></span>
     </div>
   </div>
 </template>
@@ -128,9 +135,13 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 58px;
-  padding: 0 18px;
+  gap: 19px;
+  height: 46px;
+  margin: 10px;
+  padding: 0 16px;
+  border: 1px solid var(--lw-input-border);
+  border-radius: 9px;
+  background: var(--lw-input);
 }
 
 .lw-search-icon {
@@ -173,13 +184,8 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
 
 .lw-scope {
   flex: none;
-  padding: 2px 9px;
-  border: 1px solid var(--lw-badge-border);
-  border-radius: 999px;
-  background: var(--lw-badge);
-  color: var(--lw-accent);
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--lw-text-2);
+  font-size: 17px;
 }
 
 .lw-divider {
@@ -190,7 +196,7 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
 .lw-list {
   list-style: none;
   margin: 0;
-  padding: 6px;
+  padding: 9px 10px;
   min-height: 236px;
 }
 
@@ -201,7 +207,7 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   gap: 12px;
   height: 52px;
   margin: 0 !important;
-  padding: 0 12px 0 14px;
+  padding: 0 12px 0 10px;
   border-radius: 9px;
   transition: background-color 140ms ease;
 }
@@ -235,8 +241,11 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   height: 32px;
   flex: none;
   border-radius: 8px;
-  background: var(--lw-input);
+  background: var(--lw-icon-tile);
 }
+
+.lw-icon :deep(svg) { width: 26px; height: 26px; }
+.lw-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .lw-text {
   display: flex;
@@ -267,14 +276,20 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   flex: none;
   margin-left: 8px;
   padding: 0 6px;
-  border: 1px solid var(--lw-badge-border);
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
   border-radius: 4px;
-  background: var(--lw-badge);
-  color: var(--lw-accent);
+  background: light-dark(#e3f5fc, #183b4c);
+  color: light-dark(#1d586f, #99dbfa);
   font-size: 10px;
   font-weight: 600;
   line-height: 16px;
 }
+.lw-badge.app { color: light-dark(#1852a0, #9cc5ff); background: light-dark(#e8f1ff, #1c3454); }
+.lw-badge.folder { color: light-dark(#834700, #ffce80); background: light-dark(#fff1d6, #493317); }
+.lw-badge.video { color: light-dark(#7030a0, #ddb3ff); background: light-dark(#f4e9ff, #402354); }
+.lw-badge.code { color: light-dark(#006153, #80e3cb); background: light-dark(#dbf5ee, #143e38); }
+.lw-badge.calc { color: light-dark(#19633a, #91e0a6); background: light-dark(#e1f5e8, #1b402b); }
+.lw-badge.cmd { color: light-dark(#5344a1, #bcb4ff); background: light-dark(#edeaff, #332d55); }
 
 .lw-sub {
   overflow: hidden;
@@ -304,23 +319,13 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   color: var(--lw-text-3);
 }
 
-.lw-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .lw-dot {
-  width: 6px;
-  height: 6px;
+  margin-left: 6px;
+  width: 7px;
+  height: 7px;
   flex: none;
   border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+  background: light-dark(#059669, #34d399);
 }
 
 .lw-keys {
@@ -344,10 +349,11 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
   font-family: inherit;
   font-size: 10px;
   line-height: 16px;
-  color: var(--lw-text-2);
+  color: var(--lw-text-1);
 }
 
 .lw-keys em {
+  color: var(--lw-text-2);
   margin-right: 6px;
   font-style: normal;
 }
@@ -365,6 +371,7 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
 @media (max-width: 560px) {
   .lw-search {
     height: 50px;
+    gap: 16px;
     padding: 0 14px;
   }
 
@@ -374,7 +381,7 @@ const rows = computed(() => props.items.map((item) => ({ item, parts: segments(i
 
   .lw-row {
     height: 48px;
-    padding: 0 10px 0 12px;
+    padding: 0 10px 0 11px;
     gap: 10px;
   }
 

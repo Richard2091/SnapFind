@@ -287,7 +287,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
                 f.Name,
                 f.Path,
                 "已打开的文件夹",
-                isPrimaryCurrentTab ? "当前 Tab" : "打开",
+                isPrimaryCurrentTab ? "当前标签页" : "打开",
                 isPrimaryCurrentTab,
                 isDir: true));
         }

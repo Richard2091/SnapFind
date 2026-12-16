@@ -14,9 +14,9 @@ interface Row {
 
 const rows: Row[] = [
   {
-    topic: '开源与价格',
-    sf: '开源，全部功能免费',
-    sfNote: '源码托管于 GitHub，无功能分级',
+    topic: '源码与价格',
+    sf: '源码公开，全部功能免费',
+    sfNote: '本机搜索、文件预览与常用工具均可使用',
     sfLevel: 'yes',
     other: '闭源，高级功能需付费',
     otherNote: '基础版免费，Pro 版买断',
@@ -51,8 +51,8 @@ const rows: Row[] = [
   },
   {
     topic: '主题与外观',
-    sf: '4 套内置主题 · Mica / Acrylic',
-    sfNote: '跟随系统深浅色；theme.json 自定义开发中',
+    sf: '4 套内置主题，可跟随系统深浅色',
+    sfNote: '编辑 theme.json 自定义配色和类型标签',
     sfLevel: 'yes',
     other: '少量外观选项',
     otherLevel: 'partial'
@@ -60,7 +60,7 @@ const rows: Row[] = [
   {
     topic: '配置与扩展',
     sf: 'settings.jsonc + 脚本插件',
-    sfNote: '保留注释、Schema 补全；C# DLL 或任意语言脚本',
+    sfNote: '保留配置注释，插件可注册常用工具和文件类型',
     sfLevel: 'yes',
     other: '图形界面设置，自定义关键字',
     otherNote: '无公开的插件 API',

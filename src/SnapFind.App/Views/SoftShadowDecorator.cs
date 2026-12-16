@@ -14,8 +14,38 @@ namespace SnapFind.App.Views;
 /// </para>
 /// Nothing is painted underneath the card, so translucent card backgrounds are not darkened.
 /// </summary>
-public sealed class SoftShadowDecorator : Decorator
+public sealed class SoftShadowDecorator : Decorator, IDisposable
 {
+    private WindowShadowLayer? _layer;
+
+    /// <summary>顶层浮窗使用独立阴影层。普通弹出菜单仍使用内嵌阴影。</summary>
+    public bool SeparateWindow { get; init; }
+
+    public SoftShadowDecorator()
+    {
+        Loaded += (_, _) =>
+        {
+            if (SeparateWindow && _layer is null && Window.GetWindow(this) is { } window)
+            {
+                _layer = new WindowShadowLayer(window, this);
+            }
+        };
+        Unloaded += (_, _) => Dispose();
+    }
+
+    public void Dispose()
+    {
+        _layer?.Dispose();
+        _layer = null;
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == PaddingProperty || e.Property == RenderTransformOriginProperty)
+            _layer?.Update();
+    }
+
     // Gaussian is evaluated out to 3σ, then the residual tail is subtracted so alpha reaches exactly 0.
     private const double SigmaSpan = 3.0;
     private const int StopCount = 28;
@@ -35,15 +65,15 @@ public sealed class SoftShadowDecorator : Decorator
 
     public static readonly DependencyProperty ShadowColorProperty = DependencyProperty.Register(
         nameof(ShadowColor), typeof(Color), typeof(SoftShadowDecorator),
-        new FrameworkPropertyMetadata(Color.FromArgb(0x2E, 0x0F, 0x17, 0x2A), FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(Color.FromArgb(0x38, 0, 0, 0), FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty BlurRadiusProperty = DependencyProperty.Register(
         nameof(BlurRadius), typeof(double), typeof(SoftShadowDecorator),
-        new FrameworkPropertyMetadata(24.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(16.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty OffsetYProperty = DependencyProperty.Register(
         nameof(OffsetY), typeof(double), typeof(SoftShadowDecorator),
-        new FrameworkPropertyMetadata(6.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(1.5, FrameworkPropertyMetadataOptions.AffectsRender));
 
     /// <summary>Transparent space reserved around the card for the shadow to fade out in.</summary>
     public Thickness Padding
@@ -82,6 +112,8 @@ public sealed class SoftShadowDecorator : Decorator
 
     protected override Size MeasureOverride(Size constraint)
     {
+        if (SeparateWindow) return base.MeasureOverride(constraint);
+
         Thickness pad = Padding;
         double padW = pad.Left + pad.Right;
         double padH = pad.Top + pad.Bottom;
@@ -97,12 +129,16 @@ public sealed class SoftShadowDecorator : Decorator
 
     protected override Size ArrangeOverride(Size arrangeSize)
     {
+        if (SeparateWindow) return base.ArrangeOverride(arrangeSize);
+
         Child?.Arrange(GetCardRect(arrangeSize));
         return arrangeSize;
     }
 
     protected override void OnRender(DrawingContext drawingContext)
     {
+        if (SeparateWindow) return;
+
         Rect bounds = new(RenderSize);
         Rect card = GetCardRect(RenderSize);
         if (card.Width <= 0 || card.Height <= 0)

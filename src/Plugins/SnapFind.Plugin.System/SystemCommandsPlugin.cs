@@ -1,51 +1,77 @@
+using SnapFind.Core.Plugins;
 using SnapFind.PluginSdk;
 
 namespace SnapFind.Plugins.SystemCommands;
 
-public sealed class SystemCommandsPlugin : ISnapFindPlugin
+public sealed class SystemCommandsPlugin(
+    Func<IReadOnlyList<string>>? disabledTools = null,
+    Func<CommonToolRegistry?>? registry = null) : ISnapFindPlugin
 {
-    private readonly record struct CommandEntry(string Command, string Title, string Subtitle, string ItemKey);
-
-    private static readonly CommandEntry[] Commands =
+    private static readonly CommonToolDefinition[] Commands =
     [
-        new(">settings", ">settings · 打开 SnapFind 偏好设置", "切换双色主题、热键、Listary 收藏目录与服务管理", "sys:settings"),
-        new(">diag", ">diag · 生成并复制系统自诊断报告", "查看 NTFS 卷状态、IPC 延迟、服务模式与运行摘要", "sys:diag"),
-        new(">reindex", ">reindex · 重建本地 NTFS 文件索引", "触发后台服务重新扫描全部分区并刷新快照", "sys:reindex"),
-        new(">quit", ">quit · 退出 SnapFind", "安全关闭后台索引连接并释放热键", "sys:quit")
+        new("settings", "打开设置", "管理外观、快捷键、常用工具与文件索引", ["settings"]),
+        new("diag", "复制诊断报告", "查看索引状态、连接延迟和运行摘要", ["diag"]),
+        new("reindex", "重建文件索引", "重新扫描本机分区并刷新索引", ["reindex"]),
+        new("quit", "退出应用", "关闭后台索引连接并释放快捷键", ["quit"])
     ];
 
-    public PluginMetadata Metadata { get; } = new("snapfind.system", "System & Diagnostics", new Version(1, 0, 0), [">"], Priority: 80);
+    public PluginMetadata Metadata { get; } = new("snapfind.system", "系统命令", new Version(1, 0, 0), [">"], Priority: 80);
 
     public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
+
+    public bool IsEnabled(string id) => disabledTools?.Invoke().Contains(id, StringComparer.OrdinalIgnoreCase) != true;
 
     public Task<IReadOnlyList<SearchResultItem>> QueryAsync(SearchQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         string raw = query.RawText.Trim();
-        if (!raw.StartsWith('>'))
-        {
-            return Task.FromResult<IReadOnlyList<SearchResultItem>>([]);
-        }
-
+        bool commandMode = raw.StartsWith('>');
+        string term = commandMode ? raw[1..].TrimStart() : raw;
         List<SearchResultItem> hits = [];
-        foreach (CommandEntry cmd in Commands)
+        if (commandMode)
         {
-            if (raw == ">" || cmd.Command.Contains(raw, StringComparison.OrdinalIgnoreCase))
+            foreach (var cmd in Commands)
             {
-                double score = cmd.Command.StartsWith(raw, StringComparison.OrdinalIgnoreCase) ? 1800 : 1200;
-                hits.Add(new SearchResultItem(cmd.ItemKey, cmd.Title, cmd.Subtitle, score, "system"));
+                if (cmd.Id.StartsWith(term, StringComparison.OrdinalIgnoreCase))
+                    hits.Add(new("sys:" + cmd.Id, cmd.Name, cmd.Description, 1800, "system"));
             }
         }
 
+        if (!commandMode && term.Length == 0) return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
+        foreach (var tool in registry?.Invoke()?.Tools ?? CommonToolRegistry.BuiltIns)
+        {
+            // The settings command already appears under its original name in the full command list.
+            if (tool.Id == "opt" && term.Length == 0) continue;
+            bool exact = tool.Aliases.Contains(term, StringComparer.OrdinalIgnoreCase);
+            if (!exact && (!commandMode || !tool.Aliases.Any(alias => alias.StartsWith(term, StringComparison.OrdinalIgnoreCase))))
+                continue;
+
+            // An exact alias must not fall through to a different (possibly elevated) command when disabled.
+            if (exact) hits.Clear();
+            if (IsEnabled(tool.Id))
+            {
+                string key = tool.Id == "opt" ? "sys:settings" : "sys:tool:" + tool.Id;
+                string subtitle = tool.PluginName is null ? tool.Description : $"插件 · {tool.PluginName} · {tool.Description}";
+                hits.Add(new(key, tool.Name, subtitle, exact ? 2200 : 1500, "system"));
+            }
+            if (exact) break;
+        }
         return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
     }
 
     public Task<IReadOnlyList<ContextAction>> GetActionsAsync(SearchResultItem item, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<ContextAction>>([new("exec", "执行命令", "Enter")]);
+        => Task.FromResult<IReadOnlyList<ContextAction>>([new("exec", "执行命令", "回车")]);
 
     public Task ExecuteAsync(SearchResultItem item, ContextAction? action, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (!item.ItemKey.StartsWith("sys:tool:plugin:", StringComparison.Ordinal)) return Task.CompletedTask;
+        string id = item.ItemKey["sys:tool:".Length..];
+        if (!IsEnabled(id) || registry?.Invoke() is not { } loaded)
+            throw new InvalidOperationException("常用工具已停用。");
+        return loaded.ExecutePluginToolAsync(id, cancellationToken);
+    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

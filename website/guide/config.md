@@ -5,7 +5,7 @@ description: SnapFind 的 settings.jsonc 配置文件：位置、完整字段说
 
 # 配置文件 settings.jsonc
 
-SnapFind 的全部设置都保存在一个人类可读的 `settings.jsonc` 文件中。你可以在设置中心里点选修改，也可以直接用 VS Code 等编辑器手写——两种方式随时混用，互不覆盖。
+按主搜索框中的齿轮按钮或输入 `>settings` 打开「偏好设置」。你可以在这里调整热键、搜索、结果排序、外观、收藏目录和系统集成，也可以在编辑器里修改 `settings.jsonc`。
 
 ## 文件位置
 
@@ -16,11 +16,13 @@ SnapFind 的全部设置都保存在一个人类可读的 `settings.jsonc` 文�
 
 首次启动时会自动生成一份带中文注释的默认配置。在资源管理器地址栏输入 `%AppData%\SnapFind` 即可打开所在文件夹。
 
+同一目录下的 `window-layout.json` 由应用自动维护，记录主搜索框的位置、宽度和结果区高度，偏好设置窗口的位置、大小和最大化状态，以及文件对话框侧边栏的宽度。
+
 ## JSONC 是什么
 
 JSONC 即“带注释的 JSON”：在标准 JSON 的基础上允许 `//` 单行注释、`/* */` 块注释和尾逗号。
 
-- **你的注释永远不会丢**：在设置中心修改某个选项时，SnapFind 只精准替换对应字段的值，你手写的注释、空行与排版原样保留。
+- **保留手写注释**。在「偏好设置」中修改选项时，SnapFind 会更新配置中的对应字段，保留已有注释和排版。
 - **保存即生效**：用外部编辑器保存后约 200 ms，SnapFind 自动热重载新配置，无需重启（第三方插件相关的设置除外，见下文）。
 
 ## Schema 自动补全
@@ -33,7 +35,7 @@ JSONC 即“带注释的 JSON”：在标准 JSON 的基础上允许 `//` 单行
 
 ## 完整示例
 
-下面是一份包含全部字段的配置，值均为默认值（收藏夹与插件部分为示例）：
+下面的配置使用默认值，收藏目录与插件项使用示例值。
 
 ```jsonc
 // SnapFind 配置文件（JSONC：支持 // 注释与尾逗号）
@@ -55,16 +57,29 @@ JSONC 即“带注释的 JSON”：在标准 JSON 的基础上允许 `//` 单行
     // 主题 ID：obsidian-fluent / win11-mica / win10-classic / liquid-glass
     "theme": "obsidian-fluent",
     // 深浅色策略：System（跟随系统）/ Light / Dark
-    "colorMode": "System"
+    "colorMode": "System",
+    "animations": true
   },
 
   // 搜索
   "search": {
-    // 收藏目录：出现在 Quick Switch、资源管理器快捷菜单与空查询列表顶部
-    "favoriteFolders": ["D:\\Work", "D:\\设计稿"]
+    // 收藏目录，用于文件对话框侧边栏和资源管理器快捷菜单
+    "favoriteFolders": ["D:\\Work", "D:\\设计稿"],
+    // 主搜索框未输入时显示的最近使用条目数
+    "recentCount": 0,
+    // 主搜索框最多显示 1 至 50 条结果
+    "resultLimit": 50,
+    // 按工具标识停用。空数组表示全部启用
+    "disabledCommonTools": []
   },
 
-  // Quick Switch 与资源管理器增强
+  // 结果排序
+  "sorting": {
+    "categoryPriority": [],
+    "globalRules": ["SmartScore"]
+  },
+
+  // 文件对话框侧边栏与资源管理器增强
   "quickSwitch": {
     "enabled": true,
     "explorerDirectTyping": true,
@@ -87,32 +102,59 @@ JSONC 即“带注释的 JSON”：在标准 JSON 的基础上允许 `//` 单行
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `general.hotKey` | string | `"Alt+Space"` | 呼出主搜索框的全局快捷键。可选 `"Alt+Space"`、`"Ctrl+Space"`、`"Ctrl+Shift+Space"`、`"Alt+F"` |
+| `general.hotKey` | string | `"Alt+Space"` | 呼出主搜索框的全局快捷键，可在设置中录制，例如 `"Ctrl+Shift+K"` |
 | `general.doubleCtrlHotKey` | boolean | `true` | 连按两次 <kbd>Ctrl</kbd> 呼出搜索框 |
-| `general.launchAtStartup` | boolean | `false` | 开机自启，并静默驻留托盘 |
+| `general.launchAtStartup` | boolean | `false` | 当前用户登录后自动驻留托盘。安装时也可选中此项，与文件索引服务分开管理 |
+
+在「偏好设置 → 常规与热键」点击「全局呼出快捷键」输入框，按下新组合，点击空白处或按 <kbd>Tab</kbd> 移开焦点即可保存。切换页面、切换窗口或关闭设置也会提交。录制中按 <kbd>Esc</kbd> 取消。本次录制的快捷键被占用时会保留原组合。主搜索框底栏和托盘显示实际生效的组合。
+
+组合至少包含一个修饰键（`Ctrl`、`Alt`、`Shift` 或 `Win`），再加一个字母、数字、空格、常用导航键、数字小键盘按键或功能键。系统保留键、`F12` 以及程序的固定快捷操作不能录制。双击 <kbd>Ctrl</kbd> 的开关单独生效。
 
 ### appearance：外观
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `appearance.theme` | string | `"obsidian-fluent"` | 主题 ID，可选 `obsidian-fluent`、`win11-mica`、`win10-classic`、`liquid-glass`，详见 [主题](./themes) |
+| `appearance.theme` | string | `"obsidian-fluent"` | 内置或自定义主题的 ID，详见 [主题](./themes) |
 | `appearance.colorMode` | string | `"System"` | 深浅色策略：`System`（跟随系统）、`Light`、`Dark` |
+| `appearance.animations` | boolean | `true` | 窗口弹出、选中高亮、列表渐入和平滑滚动等动效。Windows 关闭「动画效果」时也会停用 |
 
 ### search：搜索
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `search.favoriteFolders` | string[] | `[]` | 收藏目录，置顶出现在 Quick Switch 侧边栏、资源管理器双击菜单与空查询列表中。也可以在搜索框选中文件夹后按 <kbd>Ctrl</kbd> + <kbd>D</kbd> 收藏 |
+| `search.favoriteFolders` | string[] | `[]` | 文件对话框侧边栏与资源管理器双击菜单中的收藏目录。也可在搜索框选中文件夹后按 <kbd>Ctrl</kbd> + <kbd>D</kbd> 收藏 |
+| `search.recentCount` | integer | `0` | 搜索框没有关键词时显示的最近使用条目数，范围为 0 至 50，设为 0 时隐藏 |
+| `search.resultLimit` | integer | `50` | 「最多显示结果数」适用于主搜索框，范围为 1 至 50。超出范围的整数会调整到最近的边界 |
+| `search.disabledCommonTools` | string[] | `[]` | 已停用的工具标识。内置工具和插件工具都可以逐项设置 |
 
-### quickSwitch：Quick Switch 与资源管理器增强
+在「偏好设置 → 快捷搜索 → 功能开关」调整结果上限，立即生效。例如将上限设为 8、最近使用设为 12，空搜索框最多显示 8 条记录。文件对话框侧边栏和迷你搜索框不受此限制。
+
+同页的「说明」列出常见输入示例。「常用工具」中每个开关对应一项工具，同一项的所有别名一起启用或停用。普通终端和管理员终端分别控制。例如 `"disabledCommonTools": ["cmda", "psha"]` 仅关闭两项管理员工具。详见[内置工具与别名](./search-syntax#tools)。
+
+插件工具的标识为 `plugin:<插件标识>:<工具标识>`。安装或修改插件后需要重启，已加载工具的开关即时生效。旧配置只有 `search.commonTools: false` 时，读取后会停用全部内置工具。两个字段并存时以新列表为准。
+
+### sorting：结果排序
+
+在「偏好设置 → 结果排序」可拖动调整优先级和规则顺序。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `quickSwitch.enabled` | boolean | `true` | 打开 / 保存对话框时自动贴靠显示 Quick Switch 侧边栏 |
+| `sorting.categoryPriority` | string[] | `[]` | 列出的类型按顺序排在前面，其余类型统一排在后面，例如 `["Folder", "Document"]` |
+| `sorting.globalRules` | string[] | `["SmartScore"]` | 在每个优先类型内及其余结果中，依序比较规则。支持升降序的规则可写成 `"Name:asc"` 或 `"ModifiedTime:desc"` |
+
+类型可选 `Application`（应用程序）、`Folder`（文件夹）、`File`（全部文件）、`Document`（文档）、`Image`（图片）、`Video`（视频）、`Audio`（音频）、`Archive`（压缩包）、`Executable`（可执行程序）、`Code`（代码与配置）。
+
+规则可选 `SmartScore`（综合相关度）、`MatchQuality`（匹配程度）、`UsageFrequency`（使用频率）、`RecentlyUsed`（最近使用）、`ModifiedTime`（修改时间）、`Name`（名称）、`PathDepth`（路径层级）。综合相关度与匹配程度固定高分优先。名称和路径层级默认升序，其余规则默认降序。
+
+### quickSwitch：文件对话框与资源管理器增强
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `quickSwitch.enabled` | boolean | `true` | 在打开或保存文件时自动显示文件对话框侧边栏 |
 | `quickSwitch.explorerDirectTyping` | boolean | `true` | 在资源管理器中直接打字即弹出迷你搜索框 |
 | `quickSwitch.blankSpaceDoubleClick` | boolean | `true` | 双击资源管理器空白处弹出快捷菜单 |
 
-详见 [Quick Switch 与资源管理器增强](./quick-switch)。
+详见[文件对话框与资源管理器增强](./quick-switch)。
 
 ### plugins：第三方插件
 

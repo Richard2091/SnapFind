@@ -4,6 +4,14 @@
   "name": "GUID 生成器",
   "version": "1.0.0",
   "trigger": "guid",
+  "tools": [
+    {
+      "id": "lower",
+      "name": "复制唯一标识",
+      "description": "生成小写的唯一标识并复制到剪贴板",
+      "aliases": ["newid", "newguid"]
+    }
+  ],
   "command": "powershell",
   "args": ["-ExecutionPolicy", "Bypass", "-File", "main.ps1"],
   "timeoutMs": 1500

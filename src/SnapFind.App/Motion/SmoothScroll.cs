@@ -36,9 +36,16 @@ public static class SmoothScroll
     /// <summary>Instantly returns to the top and drops any in-flight glide.</summary>
     public static void ResetToTop(ScrollViewer viewer)
     {
-        viewer.BeginAnimation(AnimatedOffsetProperty, null);
-        viewer.SetValue(TargetOffsetProperty, double.NaN);
+        StopGlide(viewer);
         viewer.ScrollToVerticalOffset(0);
+    }
+
+    private static void StopGlide(ScrollViewer viewer)
+    {
+        // Removing the animation synchronously restores the base offset (0). Disarm the
+        // change callback first so it cannot enqueue a spurious scroll to the top.
+        viewer.ClearValue(TargetOffsetProperty);
+        viewer.BeginAnimation(AnimatedOffsetProperty, null);
     }
 
     private static void OnIsEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -50,6 +57,10 @@ public static class SmoothScroll
         {
             viewer.PreviewMouseWheel += OnPreviewMouseWheel;
         }
+        else
+        {
+            StopGlide(viewer);
+        }
     }
 
     private static void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -60,19 +71,25 @@ public static class SmoothScroll
         e.Handled = true;
 
         double target = (double)viewer.GetValue(TargetOffsetProperty);
-        bool animating = !double.IsNaN(target) && viewer.HasAnimatedProperties;
-        double start = animating ? target : viewer.VerticalOffset;
+        double start = double.IsNaN(target) ? viewer.VerticalOffset : target;
 
         double next = Math.Clamp(start - e.Delta / 120.0 * PixelsPerNotch, 0, viewer.ScrollableHeight);
-        if (Math.Abs(next - viewer.VerticalOffset) < 0.5) return;
+        if (next == target) return;
+        if (Math.Abs(next - viewer.VerticalOffset) < 0.5)
+        {
+            // Opposite notches can cancel out before the first animation frame.
+            StopGlide(viewer);
+            viewer.ScrollToVerticalOffset(next);
+            return;
+        }
 
         viewer.SetValue(TargetOffsetProperty, next);
         Animator.Animate(viewer, AnimatedOffsetProperty, viewer.VerticalOffset, next, MotionTokens.Slow, MotionTokens.DecelerateMax, () =>
         {
             if ((double)viewer.GetValue(TargetOffsetProperty) == next)
             {
-                viewer.BeginAnimation(AnimatedOffsetProperty, null);
-                viewer.SetValue(TargetOffsetProperty, double.NaN);
+                StopGlide(viewer);
+                viewer.ScrollToVerticalOffset(next);
             }
         });
     }

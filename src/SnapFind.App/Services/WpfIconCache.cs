@@ -19,20 +19,27 @@ public sealed class WpfIconCache : IDisposable
     private readonly Dictionary<string, LinkedListNode<(string Key, ImageSource Image)>> _map = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<(string Key, ImageSource Image)> _lru = new();
 
-    public async Task<ImageSource?> GetIconAsync(string fullPath, bool isDir, CancellationToken cancellationToken = default)
+    public Task<ImageSource?> GetIconAsync(string fullPath, bool isDir, CancellationToken cancellationToken = default)
+        => GetIconAsync(fullPath, isDir, false, cancellationToken);
+
+    public async Task<ImageSource?> GetIconAsync(string fullPath, bool isDir, bool isApplication,
+        CancellationToken cancellationToken = default)
     {
         if (!FrecencyStore.IsLocalFileSystemPath(fullPath))
         {
             return null;
         }
 
-        string cacheKey = BuildCacheKey(fullPath, isDir);
+        bool applicationShortcut = isApplication && !isDir &&
+            (fullPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+             || fullPath.EndsWith(".appref-ms", StringComparison.OrdinalIgnoreCase));
+        string cacheKey = applicationShortcut ? "app:" + fullPath : BuildCacheKey(fullPath, isDir);
         if (TryGetCached(cacheKey, out ImageSource? cached))
         {
             return cached;
         }
 
-        nint hIcon = await _helper.ExtractIconHandleAsync(fullPath, isDir, cancellationToken).ConfigureAwait(false);
+        nint hIcon = await _helper.ExtractIconHandleAsync(fullPath, isDir, applicationShortcut, cancellationToken).ConfigureAwait(false);
         if (hIcon == 0)
         {
             return null;

@@ -1,0 +1,8 @@
+{
+  "id": "design",
+  "name": "设计类型",
+  "type": "fileTypes",
+  "fileTypes": [
+    { "id": "artwork", "label": "设计稿", "extensions": [".psd", ".psb"] }
+  ]
+}

@@ -4,10 +4,11 @@
         xmlns:views="clr-namespace:SnapFind.App.Views"
         xmlns:behaviors="clr-namespace:SnapFind.App.Behaviors"
         xmlns:motion="clr-namespace:SnapFind.App.Motion"
-        Title="SnapFind Quick Switch"
-        Width="348"
-        Height="468"
+        Title="SnapFind 快速切换目录"
+        Width="320"
+        Height="420"
         WindowStyle="None"
+        Style="{x:Null}"
         ResizeMode="NoResize"
         AllowsTransparency="True"
         ShowInTaskbar="False"
@@ -30,10 +31,9 @@
     <!-- Padding is set per dock side in code: the side facing the dialog stays narrow so the
          transparent margin never overlaps it; the shadow shrinks to fade out within that space. -->
     <views:SoftShadowDecorator x:Name="ShadowHost"
+                               SeparateWindow="True"
                                Padding="4,18,24,30"
                                CornerRadius="12"
-                               BlurRadius="24"
-                               OffsetY="6"
                                ShadowColor="{DynamicResource SfShadowColor}">
         <Border CornerRadius="12"
                 Background="{DynamicResource SfSidebarBgBrush}"
@@ -175,7 +175,7 @@
                             </Border>
                             <TextBlock Grid.Column="1"
                                        Margin="3,0,0,0"
-                                       Text="管理员弹窗受 UIPI 保护 · 点击将复制路径"
+                                       Text="管理员窗口限制直接跳转，点击可复制路径"
                                        FontSize="11"
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource SfTextPrimaryBrush}"
@@ -330,12 +330,12 @@
                 </Border>
 
                 <!-- Width-only resize handle on the edge away from the dialog (the other one is collapsed in code).
-                     Straddles the card edge; #01 alpha keeps it hit-testable on the layered window. -->
+                     Includes the outer 1 DIP border. -->
                 <Border x:Name="LeftResizeGrip"
                         Grid.RowSpan="4"
                         behaviors:ResizeGrip.Edges="Left"
                         Width="8"
-                        Margin="-5,12,0,12"
+                        Margin="-1,12,0,12"
                         HorizontalAlignment="Left"
                         Background="#01000000"
                         Visibility="Collapsed" />
@@ -343,7 +343,7 @@
                         Grid.RowSpan="4"
                         behaviors:ResizeGrip.Edges="Right"
                         Width="8"
-                        Margin="0,12,-5,12"
+                        Margin="0,12,-1,12"
                         HorizontalAlignment="Right"
                         Background="#01000000" />
             </Grid>

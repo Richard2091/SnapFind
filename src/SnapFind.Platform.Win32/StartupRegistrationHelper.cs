@@ -10,15 +10,23 @@ public static class StartupRegistrationHelper
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "SnapFind";
 
-    public static bool IsEnabled()
+    public static bool IsEnabled() => TryGetEnabled(out bool enabled) && enabled;
+
+    public static bool TryGetEnabled(out bool enabled)
     {
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunSubKey, writable: false);
-            return key?.GetValue(ValueName) is string s && !string.IsNullOrWhiteSpace(s);
+            enabled = false;
+            if (key is null) return false;
+            if (!key.GetValueNames().Contains(ValueName, StringComparer.OrdinalIgnoreCase)) return true;
+            if (key.GetValue(ValueName) is not string command) return false;
+            enabled = !string.IsNullOrWhiteSpace(command);
+            return true;
         }
-        catch
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException or System.Security.SecurityException)
         {
+            enabled = false;
             return false;
         }
     }

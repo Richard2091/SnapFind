@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\SnapFind.PluginSdk\SnapFind.PluginSdk.csproj" />
+    <ProjectReference Include="..\..\SnapFind.Core\SnapFind.Core.csproj" />
   </ItemGroup>
 </Project>

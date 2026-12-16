@@ -49,7 +49,12 @@ public sealed record ThemePaletteSpec(
     string ToastText,
     string IconFallback,
     ThemeBackdropStyle Backdrop,
-    string? SpecularHighlight = null);
+    string? SpecularHighlight = null)
+{
+    public IReadOnlyDictionary<string, ResultBadgeColors>? ResultBadges { get; init; }
+}
+
+public sealed record ResultBadgeColors(string? Foreground, string? Background, string? Border);
 
 /// <summary>
 /// A named SnapFind theme carrying paired Light and Dark palettes.
@@ -93,7 +98,7 @@ public static class BuiltInThemes
     [
         new ThemeDefinition(
             Id: DefaultThemeId,
-            DisplayName: "Obsidian Fluent",
+            DisplayName: "曜石蓝",
             Light: new ThemePaletteSpec(
                 WindowBg: "#FBFFFFFF",
                 SidebarBg: "#FBF8FAFC",
@@ -163,7 +168,7 @@ public static class BuiltInThemes
 
         new ThemeDefinition(
             Id: "win11-mica",
-            DisplayName: "Win11 Mica",
+            DisplayName: "柔和云母",
             Light: new ThemePaletteSpec(
                 WindowBg: "#FBF5F6FA",
                 SidebarBg: "#FBF3F4F8",
@@ -233,7 +238,7 @@ public static class BuiltInThemes
 
         new ThemeDefinition(
             Id: "win10-classic",
-            DisplayName: "Win10 Acrylic",
+            DisplayName: "经典磨砂",
             Light: new ThemePaletteSpec(
                 WindowBg: "#F7F3F5F9",
                 SidebarBg: "#F7EFF2F7",
@@ -303,7 +308,7 @@ public static class BuiltInThemes
 
         new ThemeDefinition(
             Id: "liquid-glass",
-            DisplayName: "Liquid Glass",
+            DisplayName: "液态玻璃",
             Light: new ThemePaletteSpec(
                 WindowBg: "#EEF0F8FF",
                 SidebarBg: "#F0EEF6FC",

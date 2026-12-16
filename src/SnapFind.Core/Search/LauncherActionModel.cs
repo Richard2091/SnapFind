@@ -6,18 +6,26 @@ public sealed record LauncherActionItem(
     string ActionId,
     string Title,
     string ShortcutHint,
-    bool IsDefault = false);
+    bool IsDefault = false,
+    bool IsDangerous = false);
 
 /// <summary>
 /// Builds Listary-style secondary action menus for launcher items.
 /// </summary>
 public static class LauncherActionModel
 {
+    public static LauncherActionItem CreateEndProcessAction() => new("end_process", "结束进程…", string.Empty, IsDangerous: true);
+
+    public static bool CanTrackRunningState(string itemKey, bool isDir, string sourceKind) =>
+        !isDir && sourceKind is "app" or "file" && FrecencyStore.IsLocalFileSystemPath(itemKey) &&
+        (itemKey.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || itemKey.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
+
     public static IReadOnlyList<LauncherActionItem> BuildActionsForItem(
         string itemKey,
         bool isDir,
         string sourceKind,
-        bool isFavoriteFolder = false)
+        bool isFavoriteFolder = false,
+        bool isRunning = false)
     {
         if (sourceKind == "calc")
         {
@@ -42,7 +50,8 @@ public static class LauncherActionModel
 
             if (!isDir)
             {
-                actions.Add(new LauncherActionItem("run_as_admin", "以管理员身份运行", "Ctrl+Shift+Enter"));
+                actions.Insert(sourceKind == "app" ? 1 : actions.Count,
+                    new LauncherActionItem("run_as_admin", "以管理员身份运行", "Ctrl+Shift+Enter"));
             }
             else
             {
@@ -53,6 +62,8 @@ public static class LauncherActionModel
             }
 
             actions.Add(new LauncherActionItem("properties", "属性", "Alt+Enter"));
+            if (isRunning && CanTrackRunningState(itemKey, isDir, sourceKind))
+                actions.Add(CreateEndProcessAction());
         }
 
         return actions;

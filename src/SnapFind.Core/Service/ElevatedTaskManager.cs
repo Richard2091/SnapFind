@@ -138,7 +138,7 @@ public static class ElevatedTaskManager
             }
 
             return proc.ExitCode == 0
-                ? (true, "已授权并启动后台 NTFS 极速索引任务，后续开机将免 UAC 自动连接。")
+                ? (true, "已注册索引计划任务，今后登录时将自动启动索引。")
                 : (false, $"计划任务注册返回错误代码 {proc.ExitCode}。");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == Win32ErrorCancelled)
@@ -175,7 +175,7 @@ public static class ElevatedTaskManager
             }
 
             return proc.ExitCode == 0
-                ? (true, "已移除开机免 UAC 索引计划任务。")
+                ? (true, "已移除登录时启动的索引计划任务。")
                 : (false, $"移除计划任务返回错误代码 {proc.ExitCode}。");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == Win32ErrorCancelled)

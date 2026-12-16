@@ -77,7 +77,7 @@ public sealed class BuiltInPluginsTests
     {
         var sys = new SystemCommandsPlugin();
         IReadOnlyList<SearchResultItem> all = await sys.QueryAsync(new SearchQuery(">", ">"));
-        Assert.Equal(4, all.Count);
+        Assert.Equal(14, all.Count);
         Assert.Contains(all, item => item.ItemKey == "sys:settings");
 
         IReadOnlyList<SearchResultItem> diag = await sys.QueryAsync(new SearchQuery(">diag", ">diag"));

@@ -19,8 +19,8 @@ const timeouts = [
     <div class="sf-container">
       <div class="sf-head-center">
         <span class="sf-eyebrow">为什么是 SnapFind</span>
-        <h2 class="sf-section-title">快，而且始终不卡</h2>
-        <p class="sf-section-lead">从索引引擎到对话框跳转，每一层都按“绝不拖死你的电脑”来设计。</p>
+        <h2 class="sf-section-title">从查找到打开，少走几步</h2>
+        <p class="sf-section-lead">先看文件预览，确认后打开。保存附件时，从侧边栏直达常用目录。</p>
       </div>
 
       <div class="bento">
@@ -80,19 +80,19 @@ const timeouts = [
               <span class="pop-r dim"><b>打印机驱动</b><em>D:\工具</em></span>
             </div>
           </div>
-          <h3>无 DLL 注入的 Quick Switch</h3>
+          <h3>文件对话框侧边栏</h3>
           <p>
             “打开 / 另存为”对话框旁自动贴靠侧边栏，一键跳转并保留原文件名；在资源管理器里直接打字，默认英文直输、内置拼音秒出，告别输入法抢焦点与首键被吞。
           </p>
-          <a class="more" :href="withBase('/guide/quick-switch')">了解 Quick Switch →</a>
+          <a class="more" :href="withBase('/guide/quick-switch')">了解侧边栏 →</a>
         </article>
 
         <!-- 4. 主题 + 扩展 -->
         <article class="sf-card cell wide ext">
           <div class="cell-copy">
-            <h3>四套内置主题，JSONC 配置与前缀脚本插件</h3>
+            <h3>自定义主题、工具和文件类型</h3>
             <p>
-              Win11 Mica、液态玻璃等主题原生调用 DWM 硬件毛玻璃并跟随系统深浅色。保留注释的 <code>settings.jsonc</code> 自带 Schema 补全；用 C# DLL 或几行 Python / PowerShell 就能写插件。
+              自定义类型标签的颜色，让常看的文件更容易辨认。通过插件注册常用工具，或添加设计稿等专用文件类型。内置和插件工具都能在「快捷搜索」里单独开关。
             </p>
             <div class="swatches">
               <span v-for="s in swatches" :key="s.id" class="sw" :style="s.vars" :title="s.label">

@@ -5,6 +5,7 @@ using SnapFind.Core.Frecency;
 using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
 using SnapFind.Plugins.Calc;
+using SnapFind.Plugins.SystemCommands;
 using SnapFind.PluginSdk;
 using Xunit;
 
@@ -320,6 +321,78 @@ public sealed class PluginSystemTests : IDisposable
     }
 
     [Fact]
+    public async Task Loader_DisablesFileTypes_AndMalformedOptionalRulesDoNotDisableScript()
+    {
+        CreatePluginDir("design", """
+            { "type":"fileTypes","fileTypes":[{"id":"photo","label":"照片","extensions":[".jpg"]}] }
+            """);
+        CreatePluginDir("script", """
+            { "command":"unused","trigger":"sample","fileTypes":"invalid" }
+            """);
+        await using ExtensionPluginSet set = await ExtensionPluginLoader.LoadAsync(
+            Path.Combine(_root, "plugins"), new NullContext(), new FakeServices(), ["design"], new Dictionary<string, string>(), []);
+
+        Assert.Equal("script", Assert.Single(set.Plugins).Metadata.Id);
+        Assert.Equal(0, set.ResultTypes.Count);
+        Assert.Contains(set.Reports, r => r.Id == "design" && r.State == PluginLoadState.Disabled);
+        Assert.Contains(set.Reports, r => r.Id == "script" && r.State == PluginLoadState.Loaded
+            && r.Message!.Contains("文件类型", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CommonTools_SkipDisabledOrConflictingDeclarationsAndNeverQueryScriptsWhileSearching()
+    {
+        CreatePluginDir("a", """
+            {"name":"示例甲","trigger":"tool","command":"unused","tools":[
+                {"id":"copy","name":"复制文本","aliases":["xt","xtcopy"]},
+                {"id":"admin","name":"冲突","aliases":["CMDA"]},
+                {"id":"copy","name":"重复标识","aliases":["other"]},
+                {"id":"bad","name":"保留命令","aliases":["quit"]},
+                {"id":"unsafe","name":"非法别名","aliases":["x y"]},
+                {"id":"bad:id","name":"非法标识","aliases":["badid"]}]}
+            """);
+        CreatePluginDir("b", """
+            {"name":"示例乙","trigger":"next","command":"unused","tools":[
+                {"id":"dup","name":"重复别名","aliases":["XT"]},
+                {"id":"copy","name":"独立工具","aliases":["xcopy2"]}]}
+            """);
+        CreatePluginDir("off", """
+            {"name":"停用","trigger":"off","command":"unused","tools":[{"id":"off","name":"停用","aliases":["offtool"]}]}
+            """);
+        CreatePluginDir("old", """{"name":"旧插件","trigger":"old","command":"unused"}""");
+        CreatePluginDir("invalid", """{"trigger":"keep","command":"unused","tools":false}""");
+        await using ExtensionPluginSet set = await ExtensionPluginLoader.LoadAsync(
+            Path.Combine(_root, "plugins"), new NullContext(), new FakeServices(), ["off"], new Dictionary<string, string>(), []);
+        Assert.Equal(4, set.Plugins.Count);
+        Assert.Equal(["plugin:a:copy", "plugin:b:copy"], set.CommonTools.Tools
+            .Where(tool => tool.PluginName is not null).Select(tool => tool.Id));
+        Assert.Contains(set.Reports, report => report.Id == "invalid" && report.Message!.Contains("常用工具", StringComparison.Ordinal));
+
+        IReadOnlyList<string> disabled = [];
+        await using var system = new SystemCommandsPlugin(() => disabled, () => set.CommonTools);
+        await using var history = new FrecencyStore(Path.Combine(_root, "history.db"));
+        var search = new SearchOrchestrator(history, null, [system], set.Plugins);
+        async Task<IReadOnlyList<UnifiedSearchItem>> Find(string query)
+        {
+            var batches = new List<SearchBatchResult>();
+            await search.SearchProgressiveAsync(query, batches.Add, CancellationToken.None);
+            return batches[^1].Items;
+        }
+        var hit = Assert.Single(await Find("XT"));
+        Assert.Equal("sys:tool:plugin:a:copy", hit.ItemKey);
+        Assert.Equal(hit.ItemKey, Assert.Single(await Find(">xtcopy")).ItemKey);
+        Assert.Equal("sys:tool:cmda", Assert.Single(await Find("cmda")).ItemKey);
+        Assert.Empty(await Find("xt additional"));
+        Assert.Empty(await Find("offtool"));
+        Assert.All(set.Plugins, plugin => Assert.Null(Assert.IsType<ScriptPluginHost>(plugin).LastError));
+        disabled = ["plugin:a:copy"];
+        Assert.Empty(await Find("xt"));
+        Assert.Empty(await Find(">xtcopy"));
+        Assert.Single(await Find("xcopy2"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => system.ExecuteAsync(hit.PluginPayload!, null));
+    }
+
+    [Fact]
     public async Task Samples_LoadAndAnswerEndToEnd()
     {
         string repoRoot = AppContext.BaseDirectory;
@@ -328,9 +401,12 @@ public sealed class PluginSystemTests : IDisposable
             repoRoot = Path.GetDirectoryName(repoRoot) ?? throw new InvalidOperationException("repo root not found");
         }
 
+        var services = new FakeServices();
         await using ExtensionPluginSet set = await ExtensionPluginLoader.LoadAsync(
-            Path.Combine(repoRoot, "samples", "plugins"), new NullContext(), new FakeServices(), [], new Dictionary<string, string>(), []);
+            Path.Combine(repoRoot, "samples", "plugins"), new NullContext(), services, [], new Dictionary<string, string>(), []);
         Assert.True(set.Reports.All(r => r.State == PluginLoadState.Loaded), string.Join(Environment.NewLine, set.FormatDiagnostics()));
+        Assert.Equal(new ResultType("type:design:artwork", "设计稿"),
+            set.ResultTypes.Resolve(new UnifiedSearchItem("海报.PSD", "海报.PSD", "", false, 0, "file", [])));
 
         // PowerShell 5.1 sample: exercises the -File → -Command UTF-8 rewrite and a BOM-encoded script.
         var guid = (ScriptPluginHost)set.Plugins.Single(p => p.Metadata.Id == "guid");
@@ -338,6 +414,13 @@ public sealed class PluginSystemTests : IDisposable
         Assert.True(guids.Count == 4, guid.LastError);
         Assert.Matches("^[0-9a-f]{8}-[0-9a-f]{4}-", guids[0].Title);
         Assert.Contains("标准格式（小写）", guids[0].Subtitle, StringComparison.Ordinal);
+        await using var system = new SystemCommandsPlugin(registry: () => set.CommonTools);
+        var tool = Assert.Single(await system.QueryAsync(new SearchQuery("newid", "newid")));
+        Assert.Equal("sys:tool:plugin:guid:lower", tool.ItemKey);
+        Assert.Empty(services.Copied);
+        await system.ExecuteAsync(tool, null);
+        Assert.True(Guid.TryParseExact(Assert.Single(services.Copied), "D", out _));
+        Assert.True(guid.CanExecute(guids[0]));
 
         if (FindOnPath("py.exe") is null)
         {

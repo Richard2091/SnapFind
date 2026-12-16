@@ -3,11 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:views="clr-namespace:SnapFind.App.Views"
-        Title="SnapFind Quick Menu"
-        Width="320"
+        Title="SnapFind 快速跳转菜单"
+        Width="272"
         SizeToContent="Height"
-        MaxHeight="394"
+        MaxHeight="346"
         WindowStyle="None"
+        Style="{x:Null}"
         ResizeMode="NoResize"
         AllowsTransparency="True"
         ShowInTaskbar="False"
@@ -25,10 +26,9 @@
     </Window.Resources>
 
     <views:SoftShadowDecorator x:Name="ShadowHost"
+                               SeparateWindow="True"
                                Padding="24,18,24,30"
                                CornerRadius="12"
-                               BlurRadius="24"
-                               OffsetY="6"
                                ShadowColor="{DynamicResource SfShadowColor}">
         <Border CornerRadius="12"
                 Background="{DynamicResource SfMenuBgBrush}"

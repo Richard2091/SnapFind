@@ -6,10 +6,11 @@
         xmlns:behaviors="clr-namespace:SnapFind.App.Behaviors"
         xmlns:motion="clr-namespace:SnapFind.App.Motion"
         Title="SnapFind"
-        Width="764"
+        Width="700"
         SizeToContent="Height"
-        MinHeight="132"
+        MinHeight="68"
         WindowStyle="None"
+        Style="{x:Null}"
         ResizeMode="NoResize"
         AllowsTransparency="True"
         ShowInTaskbar="False"
@@ -25,25 +26,30 @@
     -->
 
     <Window.Resources>
+        <views:PreviewHeightConverter x:Key="PreviewHeight" />
         <!-- Result row container: the selection highlight glides between rows (SfSlidingListBoxStyle) -->
         <Style x:Key="LauncherItemContainerStyle" TargetType="ListBoxItem" BasedOn="{StaticResource SfSlidingItemContainerStyle}">
             <Setter Property="Height" Value="52" />
+            <!-- The original 10 DIP gutter now hosts the overlay track, outside the unchanged row. -->
+            <Setter Property="Margin" Value="10,1,10,1" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+            <Setter Property="AutomationProperties.HelpText" Value="{Binding RunningLabel}" />
         </Style>
 
         <Style x:Key="LauncherActionContainerStyle" TargetType="ListBoxItem" BasedOn="{StaticResource SfSlidingItemContainerStyle}">
             <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="0,1,10,1" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
         </Style>
     </Window.Resources>
 
-    <!-- Elevated Rounded Floating Card; Padding = BlurRadius on the sides, ∓OffsetY top/bottom, so the
-         gradient shadow fades fully to transparent before the window edge. -->
+    <!-- The card fills the actual window. Shadow extents belong to a separate non-interactive layer. -->
     <views:SoftShadowDecorator x:Name="LauncherCard"
+                               SeparateWindow="True"
                                VerticalAlignment="Top"
                                Padding="32,24,32,40"
                                CornerRadius="14"
-                               BlurRadius="32"
-                               OffsetY="8"
                                ShadowColor="{DynamicResource SfShadowColor}">
         <Border CornerRadius="14"
                 Background="{DynamicResource SfWindowBgBrush}"
@@ -104,7 +110,7 @@
                                     <!-- Search Input with Placeholder Overlay -->
                                     <!-- TextBox renders glyphs 2px inside its edge; placeholder gets the same 2px so both land on x=64 -->
                                     <Grid Grid.Column="1" Margin="1,0,0,0">
-                                        <TextBlock Text="搜索文件、文件夹、应用，或输入 f: / file: / =计算 / &gt;命令"
+                                        <TextBlock Text="搜索文件、文件夹或应用"
                                                    FontSize="15.5"
                                                    Foreground="{DynamicResource SfTextMutedBrush}"
                                                    IsHitTestVisible="False"
@@ -180,7 +186,7 @@
                                         </Border>
                                         <Button Style="{StaticResource SfGhostIconButtonStyle}"
                                                 Click="OnOpenSettingsClick"
-                                                ToolTip="偏好设置 (&gt;settings)">
+                                                ToolTip="偏好设置">
                                             <Grid Style="{StaticResource SfSpinOnHoverIconStyle}">
                                                 <ui:SymbolIcon Symbol="Settings20" FontSize="15" />
                                             </Grid>
@@ -264,85 +270,98 @@
                                      ItemsSource="{Binding Results}"
                                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
                                      Style="{StaticResource SfSlidingListBoxStyle}"
+                                     BorderBrush="{DynamicResource SfSelectedBrush}"
                                      ItemContainerStyle="{StaticResource LauncherItemContainerStyle}"
                                      Padding="0"
-                                     Margin="10,9"
+                                     Margin="0,9"
                                      MaxHeight="388"
                                      VirtualizingPanel.IsVirtualizing="True"
                                      VirtualizingPanel.VirtualizationMode="Recycling"
                                      MouseDoubleClick="OnResultDoubleClick"
                                      MouseRightButtonUp="OnResultsMouseRightButtonUp"
                                      PreviewKeyDown="OnResultsPreviewKeyDown">
+                                <ListBox.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}">
+                                        <Setter Property="Width" Value="6" />
+                                        <Setter Property="MinWidth" Value="6" />
+                                        <Setter Property="Margin" Value="0,0,2,0" />
+                                    </Style>
+                                </ListBox.Resources>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <!-- Row starts at x=10, content at 20: tile 32 centers on x=36, text begins at x=64 -->
+                                        <!-- Keep the title and subtitle aligned with the query. -->
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="44" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
-                                            <!-- Elevated Icon Tile -->
-                                            <Border Grid.Column="0"
-                                                    Width="32"
-                                                    Height="32"
-                                                    CornerRadius="8"
-                                                    Background="{DynamicResource SfIconTileBgBrush}"
-                                                    VerticalAlignment="Center"
-                                                    HorizontalAlignment="Left">
-                                                <Grid>
-                                                    <Image Source="{Binding IconSource}"
-                                                           Width="20"
-                                                           Height="20"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"
-                                                           Visibility="{Binding HasRealIcon, Converter={StaticResource BoolToVis}}" />
-                                                    <Path Width="15"
-                                                          Height="15"
-                                                          Stretch="Uniform"
-                                                          Fill="{DynamicResource SfIconFallbackBrush}">
-                                                        <Path.Style>
-                                                            <Style TargetType="Path">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                                <Setter Property="Data" Value="M 4,2 C 2.9,2 2,2.9 2,4 L 2,16 C 2,17.1 2.9,18 4,18 L 16,18 C 17.1,18 18,17.1 18,16 L 18,7 L 13,2 Z M 12,3.5 L 16.5,8 L 12,8 Z" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsDir}" Value="True">
-                                                                        <Setter Property="Data" Value="M 2,4 C 2,2.9 2.9,2 4,2 L 8.5,2 L 10.5,4 L 16,4 C 17.1,4 18,4.9 18,6 L 18,15 C 18,16.1 17.1,17 16,17 L 4,17 C 2.9,17 2,16.1 2,15 Z" />
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding HasRealIcon}" Value="True">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Path.Style>
-                                                    </Path>
-                                                </Grid>
-                                            </Border>
+                                            <Grid Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <Border CornerRadius="8" Background="{DynamicResource SfIconTileBgBrush}" />
+                                                <Image Source="{Binding IconSource}" Width="26" Height="26"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                                       Visibility="{Binding HasRealIcon, Converter={StaticResource BoolToVis}}" />
+                                                <Path Width="26" Height="26" Stretch="Uniform" Fill="{DynamicResource SfIconFallbackBrush}">
+                                                    <Path.Style>
+                                                        <Style TargetType="Path">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                            <Setter Property="Data" Value="M 4,2 C 2.9,2 2,2.9 2,4 L 2,16 C 2,17.1 2.9,18 4,18 L 16,18 C 17.1,18 18,17.1 18,16 L 18,7 L 13,2 Z M 12,3.5 L 16.5,8 L 12,8 Z" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsDir}" Value="True">
+                                                                    <Setter Property="Data" Value="M 2,4 C 2,2.9 2.9,2 4,2 L 8.5,2 L 10.5,4 L 16,4 C 17.1,4 18,4.9 18,6 L 18,15 C 18,16.1 17.1,17 16,17 L 4,17 C 2.9,17 2,16.1 2,15 Z" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding HasRealIcon}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Path.Style>
+                                                </Path>
+                                            </Grid>
 
-                                            <!-- Title + Badge + Path Subtitle -->
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
-                                                               views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
-                                                               FontSize="13.5"
-                                                               FontWeight="Medium"
-                                                               Foreground="{DynamicResource SfTextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="360" />
-                                                    <Border Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
-                                                            Background="{DynamicResource SfBadgeBgBrush}"
-                                                            BorderBrush="{DynamicResource SfBadgeBorderBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="4"
-                                                            Padding="5,0.5"
-                                                            Margin="8,0,0,0"
+                                                <Grid HorizontalAlignment="Left">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid ToolTip="{Binding RunningLabel}" ToolTipService.IsEnabled="{Binding IsRunning}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
+                                                                   views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
+                                                                   FontSize="13.5" FontWeight="Medium"
+                                                                   Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <Ellipse Grid.Column="1" Width="7" Height="7" Margin="6,0,0,0"
+                                                                 AutomationProperties.Name="{Binding RunningLabel}"
+                                                                 Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Fill" Value="{DynamicResource SfSuccessBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding HasUnresponsiveInstance}" Value="True">
+                                                                            <Setter Property="Fill" Value="{DynamicResource SfWarningTextBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                    </Grid>
+                                                    <Border Grid.Column="1" Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                                                            ToolTip="{Binding BadgeText}" MaxWidth="76"
+                                                            views:ResultBadge.Kind="{Binding BadgeKind}"
+                                                            BorderThickness="1" CornerRadius="4"
+                                                            Padding="5,0.5" Margin="8,0,0,0"
                                                             VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding BadgeText}"
-                                                                   FontSize="10"
-                                                                   Foreground="{DynamicResource SfAccentBrush}" />
+                                                        <TextBlock Text="{Binding BadgeText}" TextTrimming="CharacterEllipsis"
+                                                                   TextAlignment="Center" FontSize="10" />
                                                     </Border>
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Text="{Binding Subtitle}"
                                                            FontSize="11.5"
                                                            Foreground="{DynamicResource SfTextSecondaryBrush}"
@@ -356,45 +375,18 @@
                                                        FontSize="11"
                                                        Typography.NumeralAlignment="Tabular"
                                                        Foreground="{DynamicResource SfTextMutedBrush}"
-                                                       VerticalAlignment="Center" />
-
-                                            <!-- ↵ keycap that fades in on the selected row only -->
-                                            <Border x:Name="EnterHint"
-                                                    Grid.Column="3"
-                                                    Style="{StaticResource SfKbdBorderStyle}"
-                                                    Margin="10,0,0,0"
-                                                    Opacity="0"
-                                                    IsHitTestVisible="False">
-                                                <Border.RenderTransform>
-                                                    <TranslateTransform X="-4" />
-                                                </Border.RenderTransform>
-                                                <TextBlock Text="↵" Style="{StaticResource SfKbdTextStyle}" />
-                                            </Border>
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding DataContext.IsActionMenuOpen, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </Grid>
-                                        <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetName="EnterHint" Storyboard.TargetProperty="Opacity"
-                                                                             To="1" Duration="0:0:0.18" EasingFunction="{StaticResource SfEaseDecelerateMid}" />
-                                                            <DoubleAnimation Storyboard.TargetName="EnterHint" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                                                                             To="0" Duration="0:0:0.25" EasingFunction="{StaticResource SfEaseDecelerateMax}" />
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetName="EnterHint" Storyboard.TargetProperty="Opacity"
-                                                                             To="0" Duration="0:0:0.1" />
-                                                            <DoubleAnimation Storyboard.TargetName="EnterHint" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                                                                             To="-4" Duration="0:0:0.1" />
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
@@ -403,6 +395,7 @@
                             <Border Grid.Row="1"
                                     Grid.Column="1"
                                     Width="248"
+                                    MaxHeight="{Binding MaxHeight, ElementName=ResultsList}" MinHeight="180"
                                     Visibility="Collapsed"
                                     motion:Reveal.IsShown="{Binding IsActionMenuOpen}"
                                     motion:Reveal.OffsetX="16"
@@ -410,40 +403,104 @@
                                     Background="{DynamicResource SfFooterBgBrush}"
                                     BorderBrush="{DynamicResource SfDividerBrush}"
                                     BorderThickness="1,0,0,0"
-                                    Padding="10,10">
-                                <StackPanel>
-                                    <TextBlock Text="快捷动作"
-                                               FontSize="11"
+                                    Padding="10,10,8,10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="PreviewCard" CornerRadius="7" BorderThickness="1" Padding="6"
+                                            IsHitTestVisible="False" Focusable="False"
+                                            Background="{DynamicResource SfCardBgBrush}" BorderBrush="{DynamicResource SfCardBorderBrush}"
+                                            AutomationProperties.Name="{Binding ActionPreview.Title}" Margin="0,0,6,7">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActionPreview}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsProcessActionPending}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid Height="{Binding MaxHeight, ElementName=ResultsList, Converter={StaticResource PreviewHeight}}"
+                                              ClipToBounds="True">
+                                            <Image Source="{Binding ActionPreview.Image}" Stretch="Uniform"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <TextBlock Text="{Binding ActionPreview.Text}" FontSize="11.5" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Grid.Row="1" Text="{Binding ActionMenuTitle}"
+                                               ToolTip="{Binding ActionMenuTitle}"
+                                               TextTrimming="CharacterEllipsis"
+                                               FontSize="12"
                                                FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SfTextMutedBrush}"
-                                               Margin="6,0,6,7" />
+                                               Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                               Margin="6,0,12,7" />
+                                    <TextBlock Grid.Row="2" Text="{Binding ActionMenuDescription}"
+                                               ToolTip="{Binding ActionMenuDescription}"
+                                               AutomationProperties.LiveSetting="Polite"
+                                               FontSize="11.5" TextWrapping="Wrap" MaxHeight="50"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                               Margin="6,0,12,8">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <Trigger Property="Text" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <ListBox x:Name="ActionsList"
+                                             Grid.Row="3"
                                              Style="{StaticResource SfSlidingListBoxStyle}"
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                             ScrollViewer.CanContentScroll="False"
                                              ItemsSource="{Binding ActiveActions}"
                                              SelectedItem="{Binding SelectedAction, Mode=TwoWay}"
                                              ItemContainerStyle="{StaticResource LauncherActionContainerStyle}"
-                                             MouseLeftButtonUp="OnActionListClick"
-                                             PreviewKeyDown="OnActionsPreviewKeyDown">
+                                             MouseLeftButtonUp="OnActionListClick">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <DockPanel LastChildFill="True">
-                                                    <Border DockPanel.Dock="Right"
+                                                    <Border x:Name="ActionShortcut" DockPanel.Dock="Right"
                                                             Style="{StaticResource SfKbdBorderStyle}"
                                                             Margin="8,0,0,0">
                                                         <TextBlock Text="{Binding ShortcutHint}"
                                                                    FontSize="10"
-                                                                   Foreground="{DynamicResource SfTextMutedBrush}" />
+                                                                   Foreground="{DynamicResource SfTextPrimaryBrush}" />
                                                     </Border>
-                                                    <TextBlock Text="{Binding Title}"
+                                                    <TextBlock x:Name="ActionTitle" Text="{Binding Title}" ToolTip="{Binding Title}"
                                                                FontSize="12.5"
                                                                Foreground="{DynamicResource SfTextPrimaryBrush}"
                                                                TextTrimming="CharacterEllipsis"
                                                                VerticalAlignment="Center" />
                                                 </DockPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding ShortcutHint}" Value="">
+                                                        <Setter TargetName="ActionShortcut" Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ShortcutHint}" Value="{x:Null}">
+                                                        <Setter TargetName="ActionShortcut" Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsDangerous}" Value="True">
+                                                        <Setter TargetName="ActionTitle" Property="Foreground" Value="{DynamicResource SfDangerBrush}" />
+                                                        <Setter TargetName="ActionTitle" Property="FontWeight" Value="SemiBold" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                     </ListBox>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                         </Grid>
 
@@ -466,11 +523,6 @@
                                            FontSize="13"
                                            FontWeight="Medium"
                                            Foreground="{DynamicResource SfTextPrimaryBrush}" />
-                                <TextBlock Text="换个关键词试试，或用 f: 只搜文件、=1+1 直接计算"
-                                           Margin="0,4,0,0"
-                                           HorizontalAlignment="Center"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource SfTextMutedBrush}" />
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
@@ -487,61 +539,74 @@
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,6,0">
-                                <TextBlock Text="{Binding HotKeyHint, Mode=OneWay}" Style="{StaticResource SfKbdTextStyle}" />
+                                <TextBlock Text="{Binding HotKeyHint, Mode=OneWay}" ToolTip="{Binding HotKeyHint}"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="168" Style="{StaticResource SfKbdTextStyle}" />
                             </Border>
-                            <TextBlock Text="呼出" FontSize="11" Foreground="{DynamicResource SfTextMutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="呼出" FontSize="11" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,5,0">
                                 <TextBlock Text="↵" Style="{StaticResource SfKbdTextStyle}" />
                             </Border>
-                            <TextBlock Text="打开" FontSize="11" Foreground="{DynamicResource SfTextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="打开" FontSize="11" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
 
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,5,0">
                                 <TextBlock Text="→ / Tab" Style="{StaticResource SfKbdTextStyle}" />
                             </Border>
-                            <TextBlock Text="动作" FontSize="11" Foreground="{DynamicResource SfTextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="动作" FontSize="11" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
 
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,5,0">
                                 <TextBlock Text="Ctrl+↵" Style="{StaticResource SfKbdTextStyle}" />
                             </Border>
-                            <TextBlock Text="定位" FontSize="11" Foreground="{DynamicResource SfTextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="定位" FontSize="11" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
 
                             <Border Style="{StaticResource SfKbdBorderStyle}" Margin="0,0,5,0">
                                 <TextBlock Text="Esc" Style="{StaticResource SfKbdTextStyle}" />
                             </Border>
-                            <TextBlock Text="隐藏" FontSize="11" Foreground="{DynamicResource SfTextMutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="隐藏" FontSize="11" Foreground="{DynamicResource SfTextSecondaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </DockPanel>
                 </Border>
                 <!-- Resize handles (chromeless layered window: no OS sizing border). Left/right = width,
-                     bottom = how tall the results list may grow, bottom corners = both. They straddle the
-                     card edge; #01 alpha keeps them hit-testable on the layered window. -->
+                     bottom = how tall the results list may grow, bottom corners = both.
+                     The strips reach through the 1 DIP border to the window edge. -->
                 <Border Grid.RowSpan="3"
                         behaviors:ResizeGrip.Edges="Left"
                         Width="8"
-                        Margin="-5,16,0,16"
+                        Margin="-1,16,0,16"
                         HorizontalAlignment="Left"
                         Background="#01000000" />
-                <Border Grid.RowSpan="3"
+                <Border Grid.Row="0"
                         behaviors:ResizeGrip.Edges="Right"
                         Width="8"
-                        Margin="0,16,-5,16"
+                        Margin="0,16,-1,0"
+                        HorizontalAlignment="Right"
+                        Background="#01000000" />
+                <Border Grid.Row="1"
+                        behaviors:ResizeGrip.Edges="Right"
+                        Width="3"
+                        Margin="0,0,-1,0"
+                        HorizontalAlignment="Right"
+                        Background="#01000000" />
+                <Border Grid.Row="2"
+                        behaviors:ResizeGrip.Edges="Right"
+                        Width="8"
+                        Margin="0,0,-1,16"
                         HorizontalAlignment="Right"
                         Background="#01000000" />
                 <Border Grid.RowSpan="3"
                         behaviors:ResizeGrip.Edges="Bottom"
                         Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}"
                         Height="8"
-                        Margin="16,0,16,-5"
+                        Margin="16,0,16,-1"
                         VerticalAlignment="Bottom"
                         Background="#01000000" />
                 <Border Grid.RowSpan="3"
                         behaviors:ResizeGrip.Edges="Left, Bottom"
                         Width="16"
                         Height="16"
-                        Margin="-5,0,0,-5"
+                        Margin="-1,0,0,-1"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Bottom"
                         Background="#01000000" />
@@ -549,7 +614,7 @@
                         behaviors:ResizeGrip.Edges="Right, Bottom"
                         Width="16"
                         Height="16"
-                        Margin="0,0,-5,-5"
+                        Margin="0,0,-1,-1"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
                         Background="#01000000" />
