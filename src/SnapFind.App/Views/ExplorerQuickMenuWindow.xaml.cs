@@ -11,6 +11,7 @@ using SnapFind.Core.Frecency;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Explorer;
 using SnapFind.Platform.Win32.Hooks;
+using SnapFind.Protocol;
 
 namespace SnapFind.App.Views;
 
@@ -105,7 +106,8 @@ public partial class ExplorerQuickMenuWindow : Window
 
         foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 12))
         {
-            if (hot.Entry.IsDir && FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) && seen.Add(hot.Entry.ItemKey))
+            if (hot.Entry.IsDir && FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)
+                && !MachineExclusions.IsExcluded(hot.Entry.ItemKey) && seen.Add(hot.Entry.ItemKey))
             {
                 items.Add(new QuickSwitchFolderItem(hot.Entry.Title, hot.Entry.ItemKey, "最近", "最近", false));
             }

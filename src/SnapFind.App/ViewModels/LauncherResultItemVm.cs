@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
+using SnapFind.App.Services;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
@@ -16,6 +17,8 @@ public sealed class LauncherResultItemVm : INotifyPropertyChanged
     public LauncherResultItemVm(UnifiedSearchItem source, ResultTypeRegistry? types = null)
     {
         Source = source;
+        if (source.SourceKind == "system" && !source.DelegatesExecution)
+            _iconSource = CommonToolIcons.ForResult(source.ItemKey);
         ResultType badge = (types ?? ResultTypeRegistry.Default).Resolve(source);
         BadgeKind = badge.Kind;
         BadgeText = badge.Label;

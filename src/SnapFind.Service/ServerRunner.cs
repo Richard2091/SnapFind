@@ -53,6 +53,7 @@ public static class ServerRunner
         NtfsIndexEngine? ntfsEngine = options.UseMock ? null : new NtfsIndexEngine();
         IIndexEngine engine = ntfsEngine is not null ? ntfsEngine : new MockIndexEngine();
 
+        Task? watchPolicy = null;
         try
         {
             var hostOptions = new PipeServerHostOptions { FilterOtherUserProfiles = options.FilterOtherUserProfiles };
@@ -86,13 +87,21 @@ public static class ServerRunner
             }
 
             onListening();
-            ntfsEngine?.StartIndexing();
+            if (ntfsEngine is not null)
+            {
+                var rules = MachineExclusions.Current;
+                ntfsEngine.SetExclusions(rules);
+                ntfsEngine.StartIndexing();
+                watchPolicy = WatchPolicyAsync(ntfsEngine, rules, shutdownCts.Token);
+            }
 
             await host.RunAsync(firstInstance, shutdownCts.Token).ConfigureAwait(false);
             return ExitOk;
         }
         finally
         {
+            await shutdownCts.CancelAsync().ConfigureAwait(false);
+            if (watchPolicy is not null) await watchPolicy.ConfigureAwait(false);
             if (ntfsEngine is not null)
             {
                 await ntfsEngine.DisposeAsync().ConfigureAwait(false);
@@ -100,10 +109,25 @@ public static class ServerRunner
 
             if (watchdogTask is not null)
             {
-                await shutdownCts.CancelAsync().ConfigureAwait(false);
                 await watchdogTask.ConfigureAwait(false);
             }
         }
+    }
+
+    private static async Task WatchPolicyAsync(NtfsIndexEngine engine, IReadOnlyList<FileRule> previous, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                var rules = MachineExclusions.Current;
+                if (ReferenceEquals(previous, rules)) continue;
+                engine.SetExclusions(rules);
+                previous = rules;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private static Mutex AcquireSingleInstanceMutex(string sanitizedPipe, out bool createdNew)

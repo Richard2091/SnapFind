@@ -66,7 +66,8 @@ public sealed record SearchResultDto(
     string ParentPath,
     bool IsDir,
     int BaseScore,
-    int[][] MatchRanges);
+    int[][] MatchRanges,
+    bool IsHiddenOrSystem = false);
 
 public sealed record SearchResponse(
     IReadOnlyList<SearchResultDto> Items,

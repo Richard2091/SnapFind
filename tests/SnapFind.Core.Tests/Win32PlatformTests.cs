@@ -137,6 +137,47 @@ public sealed class Win32PlatformTests
     }
 
     [Theory]
+    [InlineData(FileDialogKind.OpenFile, false, true)]
+    [InlineData(FileDialogKind.OpenFile, true, false)]
+    [InlineData(FileDialogKind.PickFolder, true, true)]
+    [InlineData(FileDialogKind.PickFolder, false, false)]
+    [InlineData(FileDialogKind.SaveFile, true, false)]
+    [InlineData(FileDialogKind.SaveFile, false, false)]
+    public void DialogJumpService_OnlyConfirmsCompatibleTargets(FileDialogKind kind, bool isDir, bool expected)
+    {
+        Assert.Equal(expected, DialogJumpService.IsConfirmationTarget(isDir, kind));
+    }
+
+    [Theory]
+    [InlineData(FileDialogKind.OpenFile, "上传附件", "打开(&O)", true)]
+    [InlineData(FileDialogKind.OpenFile, "Select file", "&Upload", true)]
+    [InlineData(FileDialogKind.PickFolder, "Browse", "Select &Folder", true)]
+    [InlineData(FileDialogKind.PickFolder, "另存为", "保存(&S)", false)]
+    [InlineData(FileDialogKind.OpenFile, "Save As", "&Open", false)]
+    [InlineData(FileDialogKind.OpenFile, "打开", "保存(&S)", false)]
+    [InlineData(FileDialogKind.OpenFile, "Open", "选择文件夹", false)]
+    [InlineData(FileDialogKind.OpenFile, "Custom", "OK", false)]
+    [InlineData(FileDialogKind.PickFolder, "选择文件夹", "", false)]
+    [InlineData(FileDialogKind.SaveFile, "Save", "Save", false)]
+    public void DialogJumpService_RequiresMatchingLiveConfirmation(
+        FileDialogKind kind, string title, string okButton, bool expected)
+    {
+        Assert.Equal(expected, FileDialogTracker.CanConfirmSelection(kind, title, okButton));
+    }
+
+    [Fact]
+    public async Task DialogJumpService_RejectsInvalidConfirmationTargets()
+    {
+        using var sta = new StaWorkerQueue();
+        var service = new DialogJumpService(sta);
+
+        DialogJumpResult missing = await service.ConfirmTargetAsync(0, @"C:\Work\file.txt", false, FileDialogKind.OpenFile);
+        DialogJumpResult relative = await service.ConfirmTargetAsync(1, "relative.txt", false, FileDialogKind.OpenFile);
+        Assert.Equal(DialogJumpStatus.TimeoutFallbackCopyPath, missing.Status);
+        Assert.Equal(DialogJumpStatus.TimeoutFallbackCopyPath, relative.Status);
+    }
+
+    [Theory]
     [InlineData(0x0003u, 100, 200, false, false, true)]  // EVENT_SYSTEM_FOREGROUND
     [InlineData(0x0003u, 999, 200, true, false, false)]  // Foreground on SnapFind's own sidebar
     [InlineData(0x8001u, 100, 200, false, false, false)] // EVENT_OBJECT_DESTROY unrelated HWND

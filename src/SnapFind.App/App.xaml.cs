@@ -65,6 +65,12 @@ public partial class App : Application, IDisposable
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (e.Args is [MachineExclusionEditor.Switch, var payload])
+        {
+            Shutdown(MachineExclusionEditor.Apply(payload));
+            return;
+        }
+
         _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
         _ownsMutex = createdNew;
         if (!createdNew)
@@ -149,11 +155,11 @@ public partial class App : Application, IDisposable
             : new SnapFindIpcClient(pipeName, [ElevatedTaskManager.SharedPipeName]);
 
         var pluginContext = new AppPluginContext(paths.DataDirectory);
-        var appsPlugin = new AppsPlugin();
+        var appsPlugin = new AppsPlugin { IsCommandQuery = q => SearchOrchestrator.IsCommandQuery(q, _currentSettings) };
         var calcPlugin = new CalcPlugin();
-        var sysPlugin = new SystemCommandsPlugin(() => _currentSettings.DisabledCommonTools, () => _extensionPlugins?.CommonTools);
+        var sysPlugin = new SystemCommandsPlugin(registry: () => _extensionPlugins?.CommonTools, settingsProvider: () => _currentSettings);
 
-        _ = Task.WhenAll(
+        Task builtInsReady = Task.WhenAll(
             appsPlugin.InitializeAsync(pluginContext),
             calcPlugin.InitializeAsync(pluginContext),
             sysPlugin.InitializeAsync(pluginContext));
@@ -164,7 +170,7 @@ public partial class App : Application, IDisposable
             _frecency,
             _ipcClient,
             builtInPlugins,
-            sortingProvider: () => _currentSettings.Sorting,
+            settingsProvider: () => _currentSettings,
             timestamps: _timestampCache)
         {
             EmptyQueryRecentLimit = _currentSettings.LauncherRecentCount,
@@ -191,11 +197,18 @@ public partial class App : Application, IDisposable
             () => _currentSettings.FavoriteFolders,
             BuildPluginDiagnostics,
             explorerService,
-            new RunningApplicationService(_staWorker));
+            new RunningApplicationService(_staWorker))
+        {
+            ShowResultType = _currentSettings.ShowResultType
+        };
 
         _viewModel.RequestShutdown += () => _ = ShutdownGracefullyAsync();
         _viewModel.RequestOpenSettings += OpenSettingsWindow;
         _viewModel.RequestToggleFavoriteFolder += ToggleFavoriteFolder;
+        _ = builtInsReady.ContinueWith(_ => Dispatcher.InvokeAsync(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(_viewModel.QueryText)) _viewModel.RefreshInitialHotItems();
+        }), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
 
         _settingsStore.ExternallyChanged += reloaded =>
             _ = Dispatcher.InvokeAsync(() => ApplySettings(reloaded, persist: false));
@@ -238,7 +251,10 @@ public partial class App : Application, IDisposable
             _ipcClient,
             orchestrator,
             _iconCache,
-            () => _currentSettings.FavoriteFolders);
+            () => _currentSettings.FavoriteFolders)
+        {
+            ShowResultType = _currentSettings.ShowQuickSwitchType
+        };
         _qsSidebar = new QuickSwitchSidebarWindow(_qsViewModel, _themeManager);
 
         _miniViewModel = new ExplorerMiniSearchViewModel(Dispatcher, explorerService, _ipcClient, _frecency);
@@ -593,6 +609,8 @@ public partial class App : Application, IDisposable
         }
 
         MotionTokens.SetUserPreference(updated.EnableAnimations);
+        if (_viewModel is not null) _viewModel.ShowResultType = updated.ShowResultType;
+        if (_qsViewModel is not null) _qsViewModel.ShowResultType = updated.ShowQuickSwitchType;
 
         _themeManager?.SetTheme(updated.ThemeId, updated.ColorMode);
 
@@ -628,6 +646,12 @@ public partial class App : Application, IDisposable
 
         if ((previous.LauncherRecentCount != updated.LauncherRecentCount ||
              previous.LauncherResultLimit != updated.LauncherResultLimit ||
+             previous.EnableFolderFilter != updated.EnableFolderFilter ||
+             previous.EnableFileFilter != updated.EnableFileFilter ||
+             previous.EnableCalculator != updated.EnableCalculator ||
+             previous.EnableCommands != updated.EnableCommands ||
+             previous.EnableCommonTools != updated.EnableCommonTools ||
+             previous.Sorting != updated.Sorting ||
              !previous.DisabledCommonTools.SequenceEqual(updated.DisabledCommonTools, StringComparer.OrdinalIgnoreCase)) && _orchestrator is not null)
         {
             _orchestrator.EmptyQueryRecentLimit = updated.LauncherRecentCount;

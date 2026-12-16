@@ -85,11 +85,35 @@ public sealed class AppSettingsStore : IDisposable
             s => JsonValue.Create(s.EnableAnimations),
             (s, e) => s with { EnableAnimations = e.GetBoolean() },
             BooleanSchema),
+        new(["search", "showResultType"], "在快捷搜索结果中显示类型标签",
+            s => JsonValue.Create(s.ShowResultType),
+            (s, e) => s with { ShowResultType = e.GetBoolean() },
+            BooleanSchema),
+        new(["search", "enableFolderFilter"], "输入 f: 或 folder: 只搜索文件夹",
+            s => JsonValue.Create(s.EnableFolderFilter),
+            (s, e) => s with { EnableFolderFilter = e.GetBoolean() },
+            BooleanSchema),
+        new(["search", "enableFileFilter"], "输入 file: 只搜索文件",
+            s => JsonValue.Create(s.EnableFileFilter),
+            (s, e) => s with { EnableFileFilter = e.GetBoolean() },
+            BooleanSchema),
+        new(["search", "enableCalculator"], "输入 = 计算表达式",
+            s => JsonValue.Create(s.EnableCalculator),
+            (s, e) => s with { EnableCalculator = e.GetBoolean() },
+            BooleanSchema),
+        new(["search", "enableCommands"], "输入 > 执行命令",
+            s => JsonValue.Create(s.EnableCommands),
+            (s, e) => s with { EnableCommands = e.GetBoolean() },
+            BooleanSchema),
+        new(["search", "enableCommonTools"], "启用常用工具，关闭时保留每项工具的开关状态",
+            s => JsonValue.Create(s.EnableCommonTools),
+            (s, e) => s with { EnableCommonTools = e.GetBoolean() },
+            BooleanSchema),
         new(["search", "disabledCommonTools"], "停用的常用工具标识，同一工具的多个别名共用一项",
             s => StringArray(s.DisabledCommonTools),
             (s, e) => s with { DisabledCommonTools = ReadStringArray(e) },
             StringArraySchema),
-        new(["search", "favoriteFolders"], "收藏目录：出现在 Quick Switch、资源管理器快捷菜单与空查询列表顶部",
+        new(["search", "favoriteFolders"], "在快速切换、资源管理器快捷菜单与空查询列表顶部显示收藏目录",
             s => StringArray(s.FavoriteFolders),
             (s, e) => s with { FavoriteFolders = ReadStringArray(e) },
             StringArraySchema),
@@ -106,14 +130,27 @@ public sealed class AppSettingsStore : IDisposable
             s => CategoryArray(s.Sorting.CategoryPriority),
             (s, e) => s with { Sorting = s.Sorting with { CategoryPriority = ReadCategoryArray(e) } },
             CategoryArraySchema),
+        new(["sorting", "priorityRules"],
+            "组内文件优先级。priority 可选 High、Normal 或 Low。pattern 为文件夹绝对路径（可含环境变量），isRegex 为 true 时按名称正则匹配。空数组表示清空规则。",
+            s => PriorityRuleArray(s.Sorting.PriorityRules),
+            (s, e) => s with { Sorting = s.Sorting with { PriorityRules = ReadPriorityRuleArray(e) } },
+            PriorityRuleArraySchema),
+        new(["sorting", "deprioritizeHiddenAndSystem"], "将隐藏文件和系统文件排在不常用文件中",
+            s => JsonValue.Create(s.Sorting.DeprioritizeHiddenAndSystem),
+            (s, e) => s with { Sorting = s.Sorting with { DeprioritizeHiddenAndSystem = e.GetBoolean() } },
+            BooleanSchema),
         new(["sorting", "globalRules"],
             "全局排序规则：在每个类型内部及未列出的类型中自上而下逐条比较，写作 \"规则\" 或 \"规则:desc\" / \"规则:asc\"。可选 SmartScore（综合相关度）/ MatchQuality（匹配程度）/ UsageFrequency（使用频率）/ RecentlyUsed（最近使用）/ ModifiedTime（修改时间）/ Name（名称）/ PathDepth（路径层级）",
             s => RuleArray(s.Sorting.GlobalRules),
             (s, e) => s with { Sorting = s.Sorting with { GlobalRules = ReadRuleArray(e) } },
             RuleArraySchema),
-        new(["quickSwitch", "enabled"], "打开/保存对话框时自动贴靠显示 Quick Switch 侧边栏",
+        new(["quickSwitch", "enabled"], "打开、保存文件或选择文件夹时显示快速切换侧边栏",
             s => JsonValue.Create(s.EnableQuickSwitch),
             (s, e) => s with { EnableQuickSwitch = e.GetBoolean() },
+            BooleanSchema),
+        new(["quickSwitch", "showType"], "在快速切换侧边栏中显示类型或来源标签",
+            s => JsonValue.Create(s.ShowQuickSwitchType),
+            (s, e) => s with { ShowQuickSwitchType = e.GetBoolean() },
             BooleanSchema),
         new(["quickSwitch", "explorerDirectTyping"], "在资源管理器中直接打字即弹出迷你搜索框",
             s => JsonValue.Create(s.EnableExplorerDirectTyping),
@@ -139,7 +176,7 @@ public sealed class AppSettingsStore : IDisposable
         ("appearance", "外观"),
         ("search", "搜索"),
         ("sorting", "结果排序（也可在设置中心「结果排序」页拖动调整）"),
-        ("quickSwitch", "Quick Switch 与资源管理器增强"),
+        ("quickSwitch", "快速切换与资源管理器增强"),
         ("plugins", "第三方插件（plugins/<插件 ID>/，修改后重启 SnapFind 生效）")
     ];
 
@@ -730,6 +767,26 @@ public sealed class AppSettingsStore : IDisposable
         return [.. categories];
     }
 
+    private static PriorityRule[] ReadPriorityRuleArray(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Expected array.");
+        var rules = new List<PriorityRule>();
+        foreach (JsonElement item in e.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("priority", out var priority) || priority.ValueKind != JsonValueKind.String ||
+                !Enum.TryParse(priority.GetString(), ignoreCase: true, out FilePriority level) || !Enum.IsDefined(level) ||
+                !item.TryGetProperty("pattern", out var pattern) || pattern.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(pattern.GetString())) continue;
+            if (item.TryGetProperty("isRegex", out var regex) && regex.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                continue;
+
+            rules.Add(new PriorityRule(level, pattern.GetString()!, regex.ValueKind == JsonValueKind.True));
+        }
+
+        return [.. rules];
+    }
+
     /// <summary>Rules are written as <c>"Criterion"</c> or <c>"Criterion:asc|desc"</c>; unknown entries are skipped.</summary>
     private static SortRule[] ReadRuleArray(JsonElement e)
     {
@@ -768,6 +825,31 @@ public sealed class AppSettingsStore : IDisposable
 
     private static JsonArray RuleArray(IReadOnlyList<SortRule> rules)
         => new(rules.Select(r => (JsonNode?)JsonValue.Create(FormatRule(r))).ToArray());
+
+    private static JsonArray PriorityRuleArray(IReadOnlyList<PriorityRule> rules)
+        => new(rules.Select(rule => new JsonObject
+        {
+            ["priority"] = rule.Priority.ToString(),
+            ["pattern"] = rule.Pattern,
+            ["isRegex"] = rule.IsRegex
+        }).ToArray());
+
+    private static JsonObject PriorityRuleArraySchema() => new()
+    {
+        ["type"] = "array",
+        ["items"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["required"] = new JsonArray("priority", "pattern"),
+            ["additionalProperties"] = false,
+            ["properties"] = new JsonObject
+            {
+                ["priority"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("High", "Normal", "Low") },
+                ["pattern"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                ["isRegex"] = new JsonObject { ["type"] = "boolean", ["default"] = false }
+            }
+        }
+    };
 
     private static JsonObject CategoryArraySchema() => new()
     {

@@ -4,12 +4,14 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using SnapFind.App.Behaviors;
 using SnapFind.App.Motion;
 using SnapFind.App.Services;
 using SnapFind.App.ViewModels;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Dialogs;
+using SnapFind.Platform.Win32.Hooks;
 
 namespace SnapFind.App.Views;
 
@@ -23,6 +25,10 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
     private readonly QuickSwitchViewModel _vm;
     private readonly ThemeManager _themeManager;
     private QuickSwitchFolderItem? _pressedItem;
+    private QuickSwitchFolderItem? _pendingClick;
+    private readonly DispatcherTimer _clickTimer = new(DispatcherPriority.Background);
+    private bool _doubleClick;
+    private bool _jumping;
     private nint _hwnd;
     private bool _allowClose;
     private DockLayoutResult? _dock;
@@ -36,6 +42,8 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
         _vm = viewModel;
         _themeManager = themeManager;
         DataContext = _vm;
+        _clickTimer.Tick += OnSingleClick;
+        IsVisibleChanged += (_, _) => CancelClick();
         _themeManager.ThemeChanged += OnThemeChanged;
     }
 
@@ -77,6 +85,7 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 
     public void ShowForDialog(FileDialogInfo info)
     {
+        CancelClick();
         ApplyDockBounds(info.DockBounds);
         _vm.BeginAttachToDialog(info);
 
@@ -177,6 +186,7 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 
     private void OnSearchBoxMouseDown(object sender, MouseButtonEventArgs e)
     {
+        CancelClick();
         if (_hwnd != 0)
         {
             DwmBackdropHelper.SetNoActivateStyle(_hwnd, false);
@@ -186,8 +196,9 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
         QsSearchBox.Focus();
     }
 
-    private void OnSearchBoxPreviewKeyDown(object sender, KeyEventArgs e)
+    private void OnSidebarPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        CancelClick();
         if (e.Key == Key.Down)
         {
             _vm.MoveSelection(+1);
@@ -200,7 +211,7 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
         }
         else if (e.Key == Key.Enter)
         {
-            _ = _vm.JumpSelectedAsync();
+            if (!e.IsRepeat && _vm.SelectedItem is { } item) _ = ActivateItemAsync(item, confirm: true);
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -213,20 +224,25 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
 
             e.Handled = true;
         }
+
+        if (e.Key is Key.Up or Key.Down && _vm.SelectedItem is { } selected)
+            FolderList.ScrollIntoView(selected);
     }
 
     private void OnFolderListPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         ListBoxItem? container = FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        QuickSwitchFolderItem? previous = _pendingClick;
+        CancelClick();
         if (container?.DataContext is not QuickSwitchFolderItem item)
         {
-            _pressedItem = null;
             return;
         }
 
         // WS_EX_NOACTIVATE prevents WPF ListBoxItem's default focus-based selection from running;
         // explicitly update selection immediately so visual highlight renders on press.
         _pressedItem = item;
+        _doubleClick = e.ClickCount == 2 && item.ContentEquals(previous);
         FolderList.SelectedItem = item;
         container.IsSelected = true;
         _vm.SelectedItem = item;
@@ -244,16 +260,49 @@ public partial class QuickSwitchSidebarWindow : Window, IResizeGripHost
             return;
         }
 
-        if (_hwnd != 0)
+        // A single click would navigate and activate the target before the second click arrives.
+        // Defer it for the system interval, and disarm it on the next press, key or dialog change.
+        e.Handled = true;
+        if (_doubleClick)
         {
-            DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
+            _ = ActivateItemAsync(item, confirm: true);
+            return;
         }
 
-        FolderList.SelectedItem = item;
-        container.IsSelected = true;
-        _vm.SelectedItem = item;
-        _ = _vm.JumpToItemAsync(item);
-        e.Handled = true;
+        _pendingClick = item;
+        _clickTimer.Interval = DoubleClickTracker.DoubleClickInterval;
+        _clickTimer.Start();
+    }
+
+    private void CancelClick()
+    {
+        _clickTimer.Stop();
+        _pressedItem = null;
+        _pendingClick = null;
+        _doubleClick = false;
+    }
+
+    private void OnSingleClick(object? sender, EventArgs e)
+    {
+        QuickSwitchFolderItem? pending = _pendingClick;
+        CancelClick();
+        if (_vm.SelectedItem is { } selected && selected.ContentEquals(pending))
+            _ = ActivateItemAsync(selected, confirm: false);
+    }
+
+    private async Task ActivateItemAsync(QuickSwitchFolderItem item, bool confirm)
+    {
+        if (_jumping || !IsVisible) return;
+        _jumping = true;
+        try
+        {
+            if (_hwnd != 0) DwmBackdropHelper.SetNoActivateStyle(_hwnd, true);
+            await _vm.JumpToItemAsync(item, confirm).ConfigureAwait(true);
+        }
+        finally
+        {
+            _jumping = false;
+        }
     }
 
     private static T? FindVisualAncestor<T>(DependencyObject? source) where T : DependencyObject

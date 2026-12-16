@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
@@ -16,6 +17,7 @@ using SnapFind.Core.Search;
 using SnapFind.Core.Service;
 using SnapFind.Platform.Win32;
 using SnapFind.Platform.Win32.Explorer;
+using SnapFind.Plugins.Apps;
 using SnapFind.Plugins.SystemCommands;
 using SnapFind.Protocol;
 
@@ -86,6 +88,17 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
     public ObservableCollection<LauncherResultItemVm> Results { get; } = [];
     public ObservableCollection<LauncherActionItem> ActiveActions { get; } = [];
     public nint LaunchOriginWindow { get; set; }
+
+    public bool ShowResultType
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            OnPropertyChanged();
+        }
+    } = true;
 
     public string QueryText
     {
@@ -447,7 +460,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
     {
         if (IsProcessActionPending || _ending) return;
         LauncherResultItemVm? item = SelectedItem ?? (Results.Count > 0 ? Results[0] : null);
-        if (item is null) return;
+        if (item is null || !_orchestrator.IsResultEnabled(item.ItemKey, QueryText)) return;
 
         if (item.Source is { DelegatesExecution: false, OwnerPlugin: SystemCommandsPlugin commands }
             && item.ItemKey.StartsWith("sys:tool:", StringComparison.Ordinal))
@@ -560,7 +573,15 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         string targetPath = item.ItemKey;
         try
         {
-            if (revealInExplorer && FrecencyStore.IsLocalFileSystemPath(targetPath))
+            if (item.SourceKind == "app" && AppsPlugin.IsPackagedApp(targetPath))
+            {
+                Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+                {
+                    UseShellExecute = true,
+                    ArgumentList = { targetPath }
+                });
+            }
+            else if (revealInExplorer && FrecencyStore.IsLocalFileSystemPath(targetPath))
             {
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{targetPath}\"") { UseShellExecute = true });
             }
@@ -666,7 +687,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         }
 
         // A newly completed alias should supersede any file selected for the preceding partial query.
-        string? prevKey = batch.BatchNumber == 1 && batch.Items.Count > 0 && batch.Items[0].OwnerPlugin is SystemCommandsPlugin
+        string? prevKey = batch.BatchNumber == 1 && batch.Items.Count > 0 && batch.Items[0].IsExactTool
             ? null : SelectedItem?.ItemKey;
         Results.Clear();
 
@@ -715,6 +736,13 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
 
     private async Task EnrichItemAsync(LauncherResultItemVm vm, CancellationToken ct)
     {
+        if (!vm.Source.DelegatesExecution && vm.SourceKind == "app" && AppsPlugin.IsPackagedApp(vm.ItemKey))
+        {
+            var appIcon = await _iconCache.GetIconAsync(vm.ItemKey, false, true, ct).ConfigureAwait(true);
+            if (!ct.IsCancellationRequested && appIcon is not null) vm.IconSource = appIcon;
+            return;
+        }
+
         if (!vm.IsFileSystemItem || ct.IsCancellationRequested)
         {
             return;

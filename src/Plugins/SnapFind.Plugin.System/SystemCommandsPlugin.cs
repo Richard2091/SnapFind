@@ -1,11 +1,14 @@
 using SnapFind.Core.Plugins;
+using SnapFind.Core.Search;
+using SnapFind.Core.Settings;
 using SnapFind.PluginSdk;
 
 namespace SnapFind.Plugins.SystemCommands;
 
 public sealed class SystemCommandsPlugin(
     Func<IReadOnlyList<string>>? disabledTools = null,
-    Func<CommonToolRegistry?>? registry = null) : ISnapFindPlugin
+    Func<CommonToolRegistry?>? registry = null,
+    Func<AppSettings>? settingsProvider = null) : ISnapFindPlugin
 {
     private static readonly CommonToolDefinition[] Commands =
     [
@@ -20,7 +23,12 @@ public sealed class SystemCommandsPlugin(
     public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
-    public bool IsEnabled(string id) => disabledTools?.Invoke().Contains(id, StringComparer.OrdinalIgnoreCase) != true;
+    public bool IsEnabled(string id)
+    {
+        AppSettings? settings = settingsProvider?.Invoke();
+        return settings?.EnableCommonTools != false &&
+               (settings?.DisabledCommonTools ?? disabledTools?.Invoke())?.Contains(id, StringComparer.OrdinalIgnoreCase) != true;
+    }
 
     public Task<IReadOnlyList<SearchResultItem>> QueryAsync(SearchQuery query, CancellationToken cancellationToken = default)
     {
@@ -28,9 +36,11 @@ public sealed class SystemCommandsPlugin(
         string raw = query.RawText.Trim();
         bool commandMode = raw.StartsWith('>');
         string term = commandMode ? raw[1..].TrimStart() : raw;
+        AppSettings? settings = settingsProvider?.Invoke();
         List<SearchResultItem> hits = [];
         if (commandMode)
         {
+            if (settings?.EnableCommands == false) return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
             foreach (var cmd in Commands)
             {
                 if (cmd.Id.StartsWith(term, StringComparison.OrdinalIgnoreCase))
@@ -38,25 +48,27 @@ public sealed class SystemCommandsPlugin(
             }
         }
 
-        if (!commandMode && term.Length == 0) return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
+        if (settings?.EnableCommonTools == false || (!commandMode && term.Length == 0))
+            return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
         foreach (var tool in registry?.Invoke()?.Tools ?? CommonToolRegistry.BuiltIns)
         {
             // The settings command already appears under its original name in the full command list.
             if (tool.Id == "opt" && term.Length == 0) continue;
-            bool exact = tool.Aliases.Contains(term, StringComparer.OrdinalIgnoreCase);
-            if (!exact && (!commandMode || !tool.Aliases.Any(alias => alias.StartsWith(term, StringComparison.OrdinalIgnoreCase))))
-                continue;
+            int score = term.Length == 0 ? 1500 : CommonToolMatch.Score(tool, term);
+            if (score == 0) continue;
 
-            // An exact alias must not fall through to a different (possibly elevated) command when disabled.
-            if (exact) hits.Clear();
-            if (IsEnabled(tool.Id))
+            if (!IsEnabled(tool.Id))
             {
-                string key = tool.Id == "opt" ? "sys:settings" : "sys:tool:" + tool.Id;
-                string subtitle = tool.PluginName is null ? tool.Description : $"插件 · {tool.PluginName} · {tool.Description}";
-                hits.Add(new(key, tool.Name, subtitle, exact ? 2200 : 1500, "system"));
+                // An exact disabled alias must never fall through to its elevated counterpart.
+                if (CommonToolMatch.IsExact(score)) return Task.FromResult<IReadOnlyList<SearchResultItem>>([]);
+                continue;
             }
-            if (exact) break;
+
+            string key = tool.Id == "opt" ? "sys:settings" : "sys:tool:" + tool.Id;
+            string subtitle = tool.PluginName is null ? tool.Description : $"插件 · {tool.PluginName} · {tool.Description}";
+            hits.Add(new(key, tool.Name, subtitle, score, "system"));
         }
+        hits.Sort(static (a, b) => b.BaseScore.CompareTo(a.BaseScore));
         return Task.FromResult<IReadOnlyList<SearchResultItem>>(hits);
     }
 

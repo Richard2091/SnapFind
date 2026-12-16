@@ -17,19 +17,6 @@
         </Setter>
     </Style>
 
-    <!-- Show keyboard focus on the scrolling surface without outlining the whole page. -->
-    <Style x:Key="SfScrollFocusVisualStyle">
-        <Setter Property="Control.Template">
-            <Setter.Value>
-                <ControlTemplate>
-                    <Rectangle Fill="{DynamicResource KeyboardFocusBorderColorBrush}" Width="3" Height="32"
-                               RadiusX="1.5" RadiusY="1.5" HorizontalAlignment="Left" VerticalAlignment="Center"
-                               Margin="5,0,0,0" />
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
     <!-- ═══ Fluent 2 motion curves (mirrors Motion/MotionTokens.cs) ═══ -->
     <motion:CubicBezierEase x:Key="SfEaseDecelerateMax" X1="0.1" Y1="0.9" X2="0.2" Y2="1" />
     <motion:CubicBezierEase x:Key="SfEaseDecelerateMid" X1="0" Y1="0" X2="0" Y2="1" />

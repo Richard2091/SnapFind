@@ -113,6 +113,17 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 
     public ObservableCollection<QuickSwitchFolderItem> Folders { get; } = [];
 
+    public bool ShowResultType
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            OnPropertyChanged();
+        }
+    } = true;
+
     public string QueryText
     {
         get => _queryText;
@@ -121,6 +132,9 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             if (_queryText != value)
             {
                 _queryText = value;
+                // Never let Enter submit the preceding query's selection while new results are pending.
+                Folders.Clear();
+                SelectedItem = null;
                 OnPropertyChanged();
                 _ = RefreshFoldersAsync();
             }
@@ -169,9 +183,9 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 
     public string FooterHint => _dialogKind switch
     {
-        FileDialogKind.OpenFile => "点目录跳转 · 点文件填入",
-        FileDialogKind.PickFolder => "点击快速跳转目录",
-        _ => "点击跳转 · 保留原文件名"
+        FileDialogKind.OpenFile => "双击或回车打开文件",
+        FileDialogKind.PickFolder => "双击或回车确认文件夹",
+        _ => "切换目录 · 保留文件名"
     };
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -309,7 +323,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
 
         foreach (HotMatch hot in _frecency.QueryHot(string.Empty, 20))
         {
-            if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey) || MachineExclusions.IsExcluded(hot.Entry.ItemKey)) continue;
             if (!hot.Entry.IsDir && _dialogKind != FileDialogKind.OpenFile) continue;
 
             if (seen.Add(hot.Entry.ItemKey))
@@ -347,6 +361,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             }
         }
 
+        string? selectedPath = SelectedItem?.Path;
         Folders.Clear();
         foreach (QuickSwitchFolderItem item in nextItems)
         {
@@ -354,7 +369,8 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
             ScheduleLazyIcon(item);
         }
 
-        SelectedItem = Folders.Count > 0 ? Folders[0] : null;
+        SelectedItem = Folders.FirstOrDefault(f => string.Equals(f.Path, selectedPath, StringComparison.OrdinalIgnoreCase))
+                       ?? Folders.FirstOrDefault();
     }
 
     private void ScheduleLazyIcon(QuickSwitchFolderItem item)
@@ -374,13 +390,7 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         });
     }
 
-    public async Task JumpSelectedAsync()
-    {
-        QuickSwitchFolderItem? target = SelectedItem ?? (Folders.Count > 0 ? Folders[0] : null);
-        await JumpToItemAsync(target).ConfigureAwait(true);
-    }
-
-    public async Task JumpToItemAsync(QuickSwitchFolderItem? item)
+    public async Task JumpToItemAsync(QuickSwitchFolderItem? item, bool confirm = false)
     {
         if (item is null || _targetDialogHwnd == 0)
         {
@@ -388,13 +398,16 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
         }
 
         SelectedItem = item;
-        DialogJumpResult result = await _jumpService
-            .JumpToTargetAsync(_targetDialogHwnd, item.Path, item.IsDir, _dialogKind)
-            .ConfigureAwait(true);
+        nint hwnd = _targetDialogHwnd;
+        FileDialogKind kind = _dialogKind;
+        DialogJumpResult result = await (confirm
+            ? _jumpService.ConfirmTargetAsync(hwnd, item.Path, item.IsDir, kind)
+            : _jumpService.JumpToTargetAsync(hwnd, item.Path, item.IsDir, kind)).ConfigureAwait(true);
 
         if (result.Status is DialogJumpStatus.UipiFallbackCopyPath or DialogJumpStatus.TimeoutFallbackCopyPath)
         {
-            string copyText = !item.IsDir && _dialogKind == FileDialogKind.OpenFile
+            if (hwnd != _targetDialogHwnd) return;
+            string copyText = !item.IsDir && kind == FileDialogKind.OpenFile
                 ? item.Path
                 : result.TargetDirectory;
             Clipboard.SetText(copyText);

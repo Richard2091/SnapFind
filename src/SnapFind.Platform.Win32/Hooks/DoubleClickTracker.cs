@@ -10,6 +10,8 @@ public sealed class DoubleClickTracker
     private int _lastY;
     private bool _hasLast;
 
+    public static TimeSpan DoubleClickInterval => TimeSpan.FromMilliseconds(Win32Native.GetDoubleClickTime());
+
     public bool RegisterClick(int x, int y, long timestampMs, uint maxIntervalMs, int maxDx, int maxDy)
     {
         if (!_hasLast)

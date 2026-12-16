@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SnapFind.Core.Frecency;
 using SnapFind.Platform.Win32;
+using SnapFind.Plugins.Apps;
 
 namespace SnapFind.App.Services;
 
@@ -25,12 +26,13 @@ public sealed class WpfIconCache : IDisposable
     public async Task<ImageSource?> GetIconAsync(string fullPath, bool isDir, bool isApplication,
         CancellationToken cancellationToken = default)
     {
-        if (!FrecencyStore.IsLocalFileSystemPath(fullPath))
+        bool packaged = isApplication && !isDir && AppsPlugin.IsPackagedApp(fullPath);
+        if (!packaged && !FrecencyStore.IsLocalFileSystemPath(fullPath))
         {
             return null;
         }
 
-        bool applicationShortcut = isApplication && !isDir &&
+        bool applicationShortcut = packaged || isApplication && !isDir &&
             (fullPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
              || fullPath.EndsWith(".appref-ms", StringComparison.OrdinalIgnoreCase));
         string cacheKey = applicationShortcut ? "app:" + fullPath : BuildCacheKey(fullPath, isDir);

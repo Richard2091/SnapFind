@@ -5,7 +5,7 @@ using SnapFind.Core.Metadata;
 namespace SnapFind.Core.Search.Sorting;
 
 /// <summary>
-/// Orders unified search hits by: (1) the user's type-priority list, then (2) the global rules in priority order,
+/// Orders unified hits by category, then file priority, then global rules in priority order,
 /// then a deterministic tiebreak (smart score › name › key). Unlisted types share one group after all listed ones.
 /// </summary>
 public sealed class SearchResultSorter
@@ -31,6 +31,7 @@ public sealed class SearchResultSorter
         ArgumentNullException.ThrowIfNull(settings);
 
         IReadOnlyList<SortRule> rules = settings.GlobalRules;
+        PriorityRuleSet priorities = PriorityRuleSet.For(settings.PriorityRules);
         QueryTokens tokens = QueryTokens.Parse(query);
         bool needsUsage = settings.UsesCriterion(SortCriterion.UsageFrequency) || settings.UsesCriterion(SortCriterion.RecentlyUsed);
         bool needsModified = settings.UsesCriterion(SortCriterion.ModifiedTime);
@@ -38,7 +39,7 @@ public sealed class SearchResultSorter
         List<SortKey> keys = [];
         foreach (UnifiedSearchItem item in items)
         {
-            keys.Add(BuildKey(item, settings.CategoryPriority, tokens, needsUsage, needsModified));
+            keys.Add(BuildKey(item, settings, priorities, tokens, needsUsage, needsModified));
         }
 
         keys.Sort((a, b) => Compare(a, b, rules));
@@ -58,12 +59,16 @@ public sealed class SearchResultSorter
 
     private SortKey BuildKey(
         UnifiedSearchItem item,
-        IReadOnlyList<ResultCategory> priority,
+        SortingSettings settings,
+        PriorityRuleSet priorities,
         QueryTokens tokens,
         bool needsUsage,
         bool needsModified)
     {
-        int rank = ResultCategoryClassifier.GetRank(ResultCategoryClassifier.Classify(item), priority);
+        ResultCategory? category = ResultCategoryClassifier.Classify(item);
+        int rank = ResultCategoryClassifier.GetRank(category, settings.CategoryPriority);
+        FilePriority priority = category is null ? FilePriority.Normal
+            : priorities.Resolve(item, settings.DeprioritizeHiddenAndSystem);
 
         int launchCount = 0;
         long? lastUsed = null;
@@ -82,6 +87,7 @@ public sealed class SearchResultSorter
         return new SortKey(
             item,
             rank,
+            priority,
             ComputeMatchTier(item.Title, tokens),
             launchCount,
             lastUsed,
@@ -92,6 +98,9 @@ public sealed class SearchResultSorter
     private static int Compare(SortKey a, SortKey b, IReadOnlyList<SortRule> rules)
     {
         int c = a.CategoryRank.CompareTo(b.CategoryRank);
+        if (c != 0) return c;
+
+        c = a.Priority.CompareTo(b.Priority);
         if (c != 0) return c;
 
         foreach (SortRule rule in rules)
@@ -205,6 +214,7 @@ public sealed class SearchResultSorter
     private readonly record struct SortKey(
         UnifiedSearchItem Item,
         int CategoryRank,
+        FilePriority Priority,
         int MatchTier,
         int LaunchCount,
         long? LastUsedTicks,

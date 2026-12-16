@@ -27,6 +27,8 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
     private readonly IReadOnlyList<string>? _extraExcludedNames;
     private readonly IReadOnlyList<string>? _driveFilter;
     private readonly ConcurrentDictionary<string, VolumeSlot> _volumes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _exclusionLock = new();
+    private FileRule[] _exclusions = [];
 
     private CancellationTokenSource? _engineCts;
     private Task? _backgroundTask;
@@ -44,6 +46,23 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
 
     public event Action<IndexProgressEvent>? IndexProgress;
     public event Action<IndexReadyEvent>? IndexReady;
+
+    public void SetExclusions(IReadOnlyList<FileRule> rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        lock (_exclusionLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_exclusions.SequenceEqual(rules)) return;
+            FileRule[] updated = [.. rules];
+            foreach (VolumeSlot slot in _volumes.Values)
+            {
+                slot.Index?.SetExclusions(updated);
+            }
+
+            _exclusions = updated;
+        }
+    }
 
     public void StartIndexing()
     {
@@ -130,11 +149,20 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
                         scanned => IndexProgress?.Invoke(new IndexProgressEvent(drive, scanned, 50)),
                         ct);
 
-                    index = VolumeIndex.BuildInitial(drive, volGuid, rootFrn, journalId, nextUsn, records, _extraExcludedNames);
+                    index = VolumeIndex.BuildInitial(drive, volGuid, rootFrn, journalId, nextUsn, records, _extraExcludedNames,
+                        Volatile.Read(ref _exclusions));
                     _snapshotStore.Save(index);
                 }
 
-                VolumeIndex? oldIndex = Interlocked.Exchange(ref slot.Index, index);
+                VolumeIndex? oldIndex;
+                lock (_exclusionLock)
+                {
+                    // A rule change during snapshot catch-up or a long MFT scan must not
+                    // publish an index with stale exclusions.
+                    index.SetExclusions(_exclusions);
+                    oldIndex = Interlocked.Exchange(ref slot.Index, index);
+                }
+
                 oldIndex?.Dispose();
 
                 slot.SnapshotHit = snapshotHit;

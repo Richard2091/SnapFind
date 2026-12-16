@@ -1,10 +1,14 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using SnapFind.Engine.Pinyin;
 using SnapFind.PluginSdk;
+using SnapFind.Protocol;
 
 namespace SnapFind.Plugins.Apps;
 
 public sealed class AppsPlugin : ISnapFindPlugin
 {
+    public const string AppsFolderPrefix = @"shell:AppsFolder\";
     private const double PinyinPrefixScore = 800;
     private const double PinyinContainsScore = 480;
 
@@ -15,6 +19,8 @@ public sealed class AppsPlugin : ISnapFindPlugin
     }
 
     private volatile IReadOnlyList<AppEntry> _apps = [];
+
+    public Func<string, bool> IsCommandQuery { get; init; } = static q => q.StartsWith('=') || q.StartsWith('>');
 
     public PluginMetadata Metadata { get; } = new("snapfind.apps", "Applications", new Version(1, 0, 0), [], Priority: 90);
 
@@ -70,15 +76,78 @@ public sealed class AppsPlugin : ISnapFindPlugin
                 }
             }
 
-            _apps = discovered;
+            _apps = discovered.ToArray();
+            if (OperatingSystem.IsWindows())
+            {
+                AddPackagedApps(discovered, seenNames, cancellationToken);
+                _apps = discovered;
+            }
         }, cancellationToken);
     }
+
+    // Store apps typically have no .lnk. AppsFolder exposes their localized display
+    // names and AppUserModelIDs without traversing WindowsApps or starting PowerShell.
+    [SupportedOSPlatform("windows")]
+    private static void AddPackagedApps(List<AppEntry> discovered, HashSet<string> seenNames, CancellationToken ct)
+    {
+        object? shell = null, folder = null, items = null;
+        try
+        {
+            Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null || (shell = Activator.CreateInstance(shellType)) is null) return;
+            folder = ((dynamic)shell).NameSpace("shell:AppsFolder");
+            if (folder is null) return;
+            items = ((dynamic)folder).Items();
+            int count = ((dynamic)items).Count;
+            for (int i = 0; i < count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                object? item = null;
+                try
+                {
+                    item = ((dynamic)items).Item(i);
+                    if (item is null) continue;
+                    string? id = ((dynamic)item).Path;
+                    if (!IsPackagedAppId(id)) continue;
+                    string? name = ((dynamic)item).Name;
+                    if (!string.IsNullOrWhiteSpace(name) && seenNames.Add(name))
+                        discovered.Add(AppEntry.Create(name, AppsFolderPrefix + id));
+                }
+                catch (COMException) { /* An app may disappear while the list is being enumerated. */ }
+                finally { Release(item); }
+            }
+        }
+        catch (COMException) { /* The regular Start Menu catalog is still usable. */ }
+        finally
+        {
+            Release(items);
+            Release(folder);
+            Release(shell);
+        }
+
+        static void Release(object? value)
+        {
+            if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
+        }
+    }
+
+    internal static bool IsPackagedAppId(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        int separator = id.IndexOf('!');
+        return separator > 0 && separator < id.Length - 1 && id.AsSpan(0, separator).Contains('_') &&
+               separator == id.LastIndexOf('!') &&
+               id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '!');
+    }
+
+    public static bool IsPackagedApp(string key) =>
+        key.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase) && IsPackagedAppId(key[AppsFolderPrefix.Length..]);
 
     public Task<IReadOnlyList<SearchResultItem>> QueryAsync(SearchQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         string q = query.QueryText.Trim();
-        if (string.IsNullOrEmpty(q) || q.StartsWith('=') || q.StartsWith('>'))
+        if (string.IsNullOrEmpty(q) || IsCommandQuery(q))
         {
             return Task.FromResult<IReadOnlyList<SearchResultItem>>([]);
         }
@@ -105,6 +174,10 @@ public sealed class AppsPlugin : ISnapFindPlugin
             {
                 score = 520;
             }
+            else if (FuzzyMatch.IsMatch(app.Name, q))
+            {
+                score = 350;
+            }
 
             // Pinyin: "weixin" / "wx" / "wxin" -> 微信.
             if (score < PinyinPrefixScore && app.Pinyin is { } pinyin)
@@ -122,7 +195,7 @@ public sealed class AppsPlugin : ISnapFindPlugin
                 hits.Add(new SearchResultItem(
                     ItemKey: app.FullPath,
                     Title: app.Name,
-                    Subtitle: $"应用 · {app.FullPath}",
+                    Subtitle: IsPackagedApp(app.FullPath) ? "Windows 应用" : $"应用 · {app.FullPath}",
                     BaseScore: score,
                     IconKey: "app"));
             }

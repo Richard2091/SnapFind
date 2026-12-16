@@ -207,7 +207,7 @@ public sealed class ExplorerMiniSearchViewModel : INotifyPropertyChanged
             {
                 if (++scanned > 500) break;
                 string name = Path.GetFileName(entry);
-                if (string.IsNullOrEmpty(q) || name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                if ((string.IsNullOrEmpty(q) || FuzzyMatch.IsMatch(name, q)) && !MachineExclusions.IsExcluded(entry))
                 {
                     results.Add(new ExplorerMiniItem(name, entry, Directory.Exists(entry)));
                     if (results.Count >= 12) break;

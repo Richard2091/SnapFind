@@ -33,6 +33,17 @@ public sealed class ShellIconHelper : IDisposable
             try
             {
                 var info = new Win32Native.ShFileInfoW();
+                if (applicationShortcut && fullPath.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Win32Native.SHParseDisplayName(fullPath, 0, out nint pidl, 0, 0) < 0 || pidl == 0) return 0;
+                    try
+                    {
+                        const uint shgfiPidl = 0x8;
+                        return Win32Native.GetShellItemInfo(pidl, 0, ref info, (uint)Marshal.SizeOf<Win32Native.ShFileInfoW>(),
+                            shgfiPidl | Win32Native.ShgfiIcon | Win32Native.ShgfiLargeIcon) != 0 ? info.hIcon : 0;
+                    }
+                    finally { Marshal.FreeCoTaskMem(pidl); }
+                }
                 // 应用只取系统图像列表中的原图，保留自定义图标，无需解析或执行快捷方式。
                 uint flags = applicationShortcut ? Win32Native.ShgfiSysIconIndex : Win32Native.ShgfiIcon;
                 flags |= Win32Native.ShgfiLargeIcon;

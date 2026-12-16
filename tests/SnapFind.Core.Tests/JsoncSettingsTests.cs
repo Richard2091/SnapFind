@@ -45,6 +45,47 @@ public sealed class JsoncSettingsTests : IDisposable
     }
 
     [Fact]
+    public void SearchAndQuickSwitchToggles_DefaultOnAndRoundTripIndependently()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, """
+            {
+              "search": { "disabledCommonTools": ["cmd", "plugin:example:tool"] },
+              "quickSwitch": { "enabled": false }
+            }
+            """);
+        using var store = new AppSettingsStore(path);
+        AppSettings original = store.Load();
+        JsonNode sections = JsonNode.Parse(File.ReadAllText(store.SchemaFilePath))!["properties"]!;
+
+        (string Section, string Key, Func<AppSettings, bool> Enabled, Func<AppSettings, AppSettings> Disable)[] toggles =
+        [
+            ("search", "enableFolderFilter", s => s.EnableFolderFilter, s => s with { EnableFolderFilter = false }),
+            ("search", "enableFileFilter", s => s.EnableFileFilter, s => s with { EnableFileFilter = false }),
+            ("search", "enableCalculator", s => s.EnableCalculator, s => s with { EnableCalculator = false }),
+            ("search", "enableCommands", s => s.EnableCommands, s => s with { EnableCommands = false }),
+            ("search", "enableCommonTools", s => s.EnableCommonTools, s => s with { EnableCommonTools = false }),
+            ("search", "showResultType", s => s.ShowResultType, s => s with { ShowResultType = false }),
+            ("quickSwitch", "showType", s => s.ShowQuickSwitchType, s => s with { ShowQuickSwitchType = false })
+        ];
+        foreach (var toggle in toggles)
+        {
+            Assert.True(toggle.Enabled(original));
+            JsonNode schema = sections[toggle.Section]!["properties"]![toggle.Key]!;
+            Assert.Equal("boolean", schema["type"]!.GetValue<string>());
+            Assert.True(schema["default"]!.GetValue<bool>());
+
+            store.Save(toggle.Disable(original));
+            Assert.False(ParseJsonc(File.ReadAllText(path))![toggle.Section]![toggle.Key]!.GetValue<bool>());
+            AppSettings loaded = store.Load();
+            foreach (var other in toggles)
+                Assert.Equal(other.Key != toggle.Key, other.Enabled(loaded));
+            Assert.False(loaded.EnableQuickSwitch);
+            Assert.Equal(original.DisabledCommonTools, loaded.DisabledCommonTools);
+        }
+    }
+
+    [Fact]
     public void CommonTools_DefaultsOnForExistingSettings_AndRoundTrips()
     {
         string path = Path.Combine(_dir, "settings.jsonc");
@@ -294,27 +335,73 @@ public sealed class JsoncSettingsTests : IDisposable
 
         using var store = new AppSettingsStore(path);
         AppSettings loaded = store.Load();
-        Assert.Empty(loaded.Sorting.CategoryPriority);
+        Assert.Equal([ResultCategory.Application, ResultCategory.Folder], loaded.Sorting.CategoryPriority);
         Assert.Equal(SortingSettings.DefaultGlobalRules, loaded.Sorting.GlobalRules);
 
         store.Save(loaded with
         {
             Sorting = new SortingSettings
             {
-                CategoryPriority = [ResultCategory.Application, ResultCategory.Folder],
+                CategoryPriority = [ResultCategory.Folder, ResultCategory.Application],
                 GlobalRules = [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)]
             }
         });
 
         JsonNode sorting = ParseJsonc(File.ReadAllText(path))!["sorting"]!;
-        Assert.Equal(["Application", "Folder"], sorting["categoryPriority"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Equal(["Folder", "Application"], sorting["categoryPriority"]!.AsArray().Select(n => n!.GetValue<string>()));
         Assert.Equal(["UsageFrequency:desc", "Name:asc"], sorting["globalRules"]!.AsArray().Select(n => n!.GetValue<string>()));
 
         AppSettings reloaded = store.Load();
-        Assert.Equal([ResultCategory.Application, ResultCategory.Folder], reloaded.Sorting.CategoryPriority);
+        Assert.Equal([ResultCategory.Folder, ResultCategory.Application], reloaded.Sorting.CategoryPriority);
         Assert.Equal(
             [new SortRule(SortCriterion.UsageFrequency, SortDirection.Descending), new SortRule(SortCriterion.Name, SortDirection.Ascending)],
             reloaded.Sorting.GlobalRules);
+    }
+
+    [Fact]
+    public void Store_PriorityRulesPreserveVariablesAndAllowEmptyOverrides()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, """{"sorting": {"categoryPriority": []}}""");
+        using var store = new AppSettingsStore(path);
+        AppSettings settings = store.Load();
+        Assert.Empty(settings.Sorting.CategoryPriority);
+        Assert.NotEmpty(settings.Sorting.PriorityRules);
+        Assert.True(settings.Sorting.DeprioritizeHiddenAndSystem);
+        JsonNode schema = JsonNode.Parse(File.ReadAllText(store.SchemaFilePath))!["properties"]!["sorting"]!["properties"]!;
+        Assert.True(schema["deprioritizeHiddenAndSystem"]!["default"]!.GetValue<bool>());
+        Assert.Equal("object", schema["priorityRules"]!["items"]!["type"]!.GetValue<string>());
+
+        PriorityRule[] rules =
+        [
+            new(FilePriority.High, @"%USERPROFILE%\工作"),
+            new(FilePriority.Normal, @"%USERPROFILE%\工作\归档"),
+            new(FilePriority.Low, @"\.tmp$", IsRegex: true)
+        ];
+        store.Save(settings with { Sorting = settings.Sorting with { PriorityRules = rules, DeprioritizeHiddenAndSystem = false } });
+        var reloaded = store.Load();
+        Assert.Equal(rules, reloaded.Sorting.PriorityRules);
+        Assert.False(reloaded.Sorting.DeprioritizeHiddenAndSystem);
+        Assert.Empty(reloaded.Sorting.CategoryPriority);
+        store.Save(settings with { Sorting = settings.Sorting with { PriorityRules = [] } });
+        Assert.Empty(store.Load().Sorting.PriorityRules);
+    }
+
+    [Fact]
+    public void Store_PriorityRulesIgnoreInvalidEntriesIndividually()
+    {
+        string path = Path.Combine(_dir, "settings.jsonc");
+        File.WriteAllText(path, """
+            { "sorting": { "priorityRules": [
+              { "priority": "High", "pattern": 17 },
+              { "priority": "normal", "pattern": "C:\\Work" },
+              { "priority": "NoIndex", "pattern": "C:\\Documents" },
+              { "priority": "Low", "pattern": "[", "isRegex": true },
+              { "priority": "High", "pattern": "C:\\Tmp", "isRegex": "yes" }
+            ] } }
+            """);
+        using var store = new AppSettingsStore(path);
+        Assert.Equal(new PriorityRule(FilePriority.Normal, @"C:\Work"), Assert.Single(store.Load().Sorting.PriorityRules));
     }
 
     [Fact]

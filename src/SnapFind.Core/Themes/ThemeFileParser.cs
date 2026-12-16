@@ -92,7 +92,7 @@ public static class ThemeFileParser
 
         // Optional fine-grained tokens.
         new("textMuted", false, "弱化文字", (p, v) => p with { TextMuted = v }),
-        new("sidebarBg", false, "Quick Switch 侧边栏背景", (p, v) => p with { SidebarBg = v }),
+        new("sidebarBg", false, "快速切换侧边栏背景", (p, v) => p with { SidebarBg = v }),
         new("miniBg", false, "资源管理器迷你搜索框背景", (p, v) => p with { MiniBg = v }),
         new("menuBg", false, "快捷菜单背景", (p, v) => p with { MenuBg = v }),
         new("accentSoftBg", false, "强调色浅底", (p, v) => p with { AccentSoftBg = v }),

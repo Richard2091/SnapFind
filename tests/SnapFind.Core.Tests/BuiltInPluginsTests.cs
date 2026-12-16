@@ -9,6 +9,24 @@ namespace SnapFind.Core.Tests;
 public sealed class BuiltInPluginsTests
 {
     [Theory]
+    [InlineData("gpt")]
+    [InlineData("htp")]
+    [InlineData("Cgt")]
+    [InlineData("a")]
+    public async Task PackagedApplications_MatchFragmentsAndKeepShellLaunchKey(string query)
+    {
+        const string key = @"shell:AppsFolder\Contoso.Test_abcd012345678!App";
+        Assert.True(AppsPlugin.IsPackagedApp(key));
+        Assert.False(AppsPlugin.IsPackagedApp(@"shell:AppsFolder\C:\tools\Test_!App.exe"));
+        await using var apps = new AppsPlugin();
+        apps.SetAppsForTesting([("ChatGPT", key)]);
+        var result = Assert.Single(await apps.QueryAsync(new SearchQuery(query, query)));
+        Assert.Equal(key, result.ItemKey);
+        Assert.Equal("app", result.IconKey);
+        Assert.Equal("Windows 应用", result.Subtitle);
+    }
+
+    [Theory]
     [InlineData("=24*365", "8760")]
     [InlineData("=(10 + 5) * 2 - 3^2", "21")]
     [InlineData("= -5 + 12.5", "7.5")]

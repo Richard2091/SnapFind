@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using SnapFind.Engine.Pinyin;
 using SnapFind.Engine.Storage;
+using SnapFind.Protocol;
 
 namespace SnapFind.Engine.Search;
 
@@ -31,9 +33,12 @@ public static class Utf8Matcher
         int bestTokenScore = query.KeywordTokensUtf8.Length == 0 ? 500 : 0;
 
         // 2. Keyword tokens (every keyword token must match either name or pinyin).
-        foreach (byte[] kw in query.KeywordTokensUtf8)
+        for (int i = 0; i < query.KeywordTokensUtf8.Length; i++)
         {
-            int tokenScore = ScoreKeyword(nameUtf8, node.PinyinSlot, pinyinPool, kw);
+            byte[] kw = query.KeywordTokensUtf8[i];
+            int tokenScore = IsPureAsciiLower(kw)
+                ? ScoreKeyword(nameUtf8, node.PinyinSlot, pinyinPool, kw)
+                : ScoreUnicode(nameUtf8, query.KeywordStrings[i]);
             if (tokenScore <= 0)
             {
                 return false;
@@ -49,11 +54,6 @@ public static class Utf8Matcher
         if (isFilterAll && (node.Flags & EntryFlags.IsDirectory) != 0)
         {
             score += 30;
-        }
-
-        if ((node.Flags & EntryFlags.IsHiddenOrSystem) != 0)
-        {
-            score -= 200;
         }
 
         return true;
@@ -84,7 +84,7 @@ public static class Utf8Matcher
 
         // Pinyin prefix / initials prefix (+650) or mid-pinyin (+350)
         int pinyinScore = 0;
-        if (pinyinSlot >= 0 && IsPureAsciiLower(kwLower))
+        if (pinyinSlot >= 0)
         {
             pinyinScore = ScorePinyin(pinyinPool, pinyinSlot, kwLower);
             if (pinyinScore >= 650)
@@ -93,19 +93,29 @@ public static class Utf8Matcher
             }
         }
 
-        // CamelCase / word-boundary acronym match (+500)
-        if (MatchesWordBoundary(nameUtf8, kwLower))
+        // Scan once for a substring, word starts and a loose subsequence.
+        if (kwLower.Length > nameUtf8.Length) return pinyinScore;
+
+        byte first = kwLower[0];
+        byte upper = (uint)(first - 'a') <= 'z' - 'a' ? (byte)(first - 32) : first;
+        int start = nameUtf8.IndexOfAny(first, upper);
+        if (start < 0 || nameUtf8.Length - start < kwLower.Length) return pinyinScore;
+        int next = 0;
+        int boundary = 0;
+        for (int i = start; i < nameUtf8.Length; i++)
         {
-            return 500;
+            byte b = nameUtf8[i];
+            byte lower = ToLowerAscii(b);
+            if (lower == kwLower[0] && StartsWithIgnoreAsciiCase(nameUtf8[i..], kwLower)) return 350;
+            if (next < kwLower.Length && lower == kwLower[next]) next++;
+            if (boundary < kwLower.Length && lower == kwLower[boundary] &&
+                (i == 0 || b != lower || nameUtf8[i - 1] is (byte)'_' or (byte)'-' or (byte)'.' or (byte)' '))
+                boundary++;
         }
 
-        // Continuous substring match (+350)
-        if (IndexOfIgnoreAsciiCase(nameUtf8, kwLower) >= 0)
-        {
-            return 350;
-        }
-
-        return pinyinScore;
+        if (pinyinScore > 0) return pinyinScore;
+        if (boundary == kwLower.Length) return 310;
+        return next == kwLower.Length ? 240 : 0;
     }
 
     private static int ScorePinyin(PinyinPool pool, int slot, ReadOnlySpan<byte> kwLower)
@@ -168,40 +178,27 @@ public static class Utf8Matcher
         List<int[]> ranges = [];
         foreach (string kw in keywordStrings)
         {
-            int idx = name.IndexOf(kw, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                ranges.Add([idx, idx + kw.Length]);
-            }
+            ranges.AddRange(FuzzyMatch.Find(name, kw));
         }
 
+        ranges.Sort(static (a, b) => a[0].CompareTo(b[0]));
         return [.. ranges];
     }
 
-    private static bool MatchesWordBoundary(ReadOnlySpan<byte> nameUtf8, ReadOnlySpan<byte> kwLower)
+    private static int ScoreUnicode(ReadOnlySpan<byte> utf8, ReadOnlySpan<char> keyword)
     {
-        if (kwLower.Length < 2 || kwLower.Length > nameUtf8.Length)
-        {
-            return false;
-        }
-
-        int ki = 0;
-        for (int i = 0; i < nameUtf8.Length && ki < kwLower.Length; i++)
-        {
-            byte b = nameUtf8[i];
-            if (b >= 0x80) continue;
-
-            bool isBoundary = i == 0 ||
-                              (b >= 'A' && b <= 'Z') ||
-                              nameUtf8[i - 1] is (byte)'_' or (byte)'-' or (byte)'.' or (byte)' ';
-
-            if (isBoundary && ToLowerAscii(b) == kwLower[ki])
-            {
-                ki++;
-            }
-        }
-
-        return ki == kwLower.Length;
+        if (Ascii.IsValid(utf8)) return 0;
+        // A single NTFS component fits in 255 UTF-16 code units. Only decode non-ASCII
+        // candidates, and use the same character boundaries as the UI highlighter.
+        Span<char> buffer = stackalloc char[256];
+        ReadOnlySpan<char> name = utf8.Length <= buffer.Length || Encoding.UTF8.GetCharCount(utf8) <= buffer.Length
+            ? buffer[..Encoding.UTF8.GetChars(utf8, buffer)]
+            : Encoding.UTF8.GetString(utf8);
+        int index = name.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
+        if (index == 0)
+            return name.Length == keyword.Length || name.LastIndexOf('.') == keyword.Length ? 1000 : 700;
+        if (index > 0) return 350;
+        return FuzzyMatch.IsMatch(name, keyword) ? 240 : 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

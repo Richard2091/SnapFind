@@ -57,15 +57,45 @@ public sealed record SortRule(SortCriterion Criterion, SortDirection Direction)
     public static SortRule Create(SortCriterion criterion) => new(criterion, SortCatalog.GetDefaultDirection(criterion));
 }
 
+public enum FilePriority { High, Normal, Low }
+
+public sealed record PriorityRule(FilePriority Priority, string Pattern, bool IsRegex = false);
+
 /// <summary>
-/// User-configurable result ordering: an optional type-priority list followed by global multi-key rules.
+/// User-configurable result ordering: category, file priority, then global multi-key rules.
 /// </summary>
 public sealed record SortingSettings
 {
+    public static IReadOnlyList<ResultCategory> DefaultCategoryPriority { get; } =
+        [ResultCategory.Application, ResultCategory.Folder];
+
+    public static IReadOnlyList<PriorityRule> DefaultPriorityRules { get; } =
+    [
+        new(FilePriority.Normal, @"%USERPROFILE%\AppData\Roaming\Microsoft\Internet Explorer"),
+        new(FilePriority.Normal, @"%USERPROFILE%\AppData\Roaming\Microsoft\Windows"),
+        new(FilePriority.Normal, @"%ProgramData%\Microsoft\Windows\Start Menu"),
+        new(FilePriority.Low, @"%SystemDrive%\Windows.old"),
+        new(FilePriority.Low, @"%SystemDrive%\$WINDOWS.~BT"),
+        new(FilePriority.Low, @"%SystemDrive%\$Windows.~WS"),
+        new(FilePriority.Low, "%ProgramData%"),
+        new(FilePriority.Low, "%SystemRoot%"),
+        new(FilePriority.Low, @"%USERPROFILE%\AppData"),
+        new(FilePriority.Low, "%ProgramW6432%"),
+        new(FilePriority.Low, "%ProgramFiles(x86)%"),
+        new(FilePriority.Low, @"^\.", true),
+        new(FilePriority.Low, "^~", true),
+        new(FilePriority.Low, PriorityRuleSet.ExtensionlessFiles, true),
+        new(FilePriority.Low, "^node_modules$", true),
+        new(FilePriority.Low, @"^\$", true)
+    ];
+
     public static IReadOnlyList<SortRule> DefaultGlobalRules { get; } = [SortRule.Create(SortCriterion.SmartScore)];
 
     /// <summary>Types listed here are shown first, in this order. Unlisted types follow, mixed together.</summary>
-    public IReadOnlyList<ResultCategory> CategoryPriority { get; init; } = [];
+    public IReadOnlyList<ResultCategory> CategoryPriority { get; init; } = DefaultCategoryPriority;
+
+    public IReadOnlyList<PriorityRule> PriorityRules { get; init; } = DefaultPriorityRules;
+    public bool DeprioritizeHiddenAndSystem { get; init; } = true;
 
     /// <summary>Applied inside every type group and to all unlisted types, top rule first.</summary>
     public IReadOnlyList<SortRule> GlobalRules { get; init; } = DefaultGlobalRules;
@@ -83,14 +113,11 @@ public sealed record SortingSettings
     public SortingSettings Normalize()
     {
         List<ResultCategory> categories = [];
-        if (CategoryPriority is not null)
+        foreach (ResultCategory category in CategoryPriority ?? DefaultCategoryPriority)
         {
-            foreach (ResultCategory category in CategoryPriority)
+            if (Enum.IsDefined(category) && !categories.Contains(category))
             {
-                if (Enum.IsDefined(category) && !categories.Contains(category))
-                {
-                    categories.Add(category);
-                }
+                categories.Add(category);
             }
         }
 
@@ -116,7 +143,12 @@ public sealed record SortingSettings
             rules = cleaned;
         }
 
-        return this with { CategoryPriority = categories, GlobalRules = rules };
+        return this with
+        {
+            CategoryPriority = categories,
+            PriorityRules = PriorityRuleSet.For(PriorityRules ?? DefaultPriorityRules).Normalized,
+            GlobalRules = rules
+        };
     }
 }
 

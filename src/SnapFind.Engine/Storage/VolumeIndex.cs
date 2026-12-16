@@ -1,5 +1,5 @@
 using System.Buffers;
-using System.Collections.Concurrent;
+using System.Collections;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,6 +27,8 @@ public sealed class VolumeIndex : IDisposable
     private PinyinPool _pinyinPool;
     private FrnMap _frnToSlot;
     private readonly HashSet<string> _excludedRootNames;
+    private VolumeExclusions _exclusions;
+    private int _excludedCount;
     private int _tombstoneCount;
 
     private VolumeIndex(
@@ -40,7 +42,8 @@ public sealed class VolumeIndex : IDisposable
         PinyinPool pinyinPool,
         FrnMap frnToSlot,
         int tombstoneCount,
-        IEnumerable<string>? extraExcludedNames)
+        IEnumerable<string>? extraExcludedNames,
+        IReadOnlyList<FileRule>? exclusions = null)
     {
         DriveLetter = driveLetter;
         VolumeGuid = volumeGuid;
@@ -52,6 +55,7 @@ public sealed class VolumeIndex : IDisposable
         _pinyinPool = pinyinPool;
         _frnToSlot = frnToSlot;
         _tombstoneCount = tombstoneCount;
+        _exclusions = new VolumeExclusions(DriveLetter, exclusions ?? []);
         _excludedRootNames = new HashSet<string>(DefaultExcludedRoots, StringComparer.OrdinalIgnoreCase);
         if (extraExcludedNames is not null)
         {
@@ -64,6 +68,9 @@ public sealed class VolumeIndex : IDisposable
                 }
             }
         }
+
+        // The snapshot's flags may have been computed under different machine-wide rules.
+        RebuildExclusions(rematchNames: true);
     }
 
     public string DriveLetter { get; }
@@ -79,7 +86,7 @@ public sealed class VolumeIndex : IDisposable
             _rwLock.EnterReadLock();
             try
             {
-                return Math.Max(0, _nodes.Count - 1 - _tombstoneCount);
+                return Math.Max(0, _nodes.Count - 1 - _tombstoneCount - _excludedCount);
             }
             finally
             {
@@ -114,7 +121,8 @@ public sealed class VolumeIndex : IDisposable
         ulong usnJournalId,
         long lastUsn,
         IReadOnlyList<RawUsnRecord> records,
-        IEnumerable<string>? extraExcludedNames = null)
+        IEnumerable<string>? extraExcludedNames = null,
+        IReadOnlyList<FileRule>? exclusions = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(driveLetter);
         ArgumentNullException.ThrowIfNull(records);
@@ -187,21 +195,17 @@ public sealed class VolumeIndex : IDisposable
             ArrayPool<byte>.Shared.Return(utf8Scratch);
         }
 
-        // Resolve ParentSlot in a single linear pass, then discard tempParentFrns.
-        Span<FileNode> nodeSpan = CollectionsMarshal.AsSpan(nodes);
-        for (int slot = 1; slot < nodeSpan.Length; slot++)
+        // A parent changed during the MFT scan may be delivered only by the USN catch-up.
+        int recordCount = nodes.Count;
+        for (int slot = 1; slot < recordCount; slot++)
         {
-            if (frnToSlot.TryGetValue(tempParentFrns[slot], out int pSlot) && pSlot != slot)
-            {
-                nodeSpan[slot].ParentSlot = pSlot;
-            }
-            else
-            {
-                nodeSpan[slot].ParentSlot = 0; // Fallback orphan to root to avoid dangling path chains.
-            }
+            ulong parentFrn = tempParentFrns[slot];
+            if (!frnToSlot.TryGetValue(parentFrn, out int parent))
+                parent = ReserveParent(nodes, frnToSlot, parentFrn);
+            CollectionsMarshal.AsSpan(nodes)[slot].ParentSlot = parent == slot ? 0 : parent;
         }
 
-        var index = new VolumeIndex(
+        return new VolumeIndex(
             normalizedDrive,
             volumeGuid,
             rootFrn,
@@ -212,10 +216,8 @@ public sealed class VolumeIndex : IDisposable
             pinyinPool,
             frnToSlot,
             tombstoneCount: 0,
-            extraExcludedNames);
-
-        index.PropagateInitialExclusions();
-        return index;
+            extraExcludedNames,
+            exclusions);
     }
 
     internal static VolumeIndex FromSnapshot(
@@ -254,47 +256,99 @@ public sealed class VolumeIndex : IDisposable
             extraExcludedNames);
     }
 
-    private void PropagateInitialExclusions()
+    public void SetExclusions(IReadOnlyList<FileRule> rules)
     {
-        Span<FileNode> span = CollectionsMarshal.AsSpan(_nodes);
-        List<int> excludedDirs = [];
-
-        for (int slot = 1; slot < span.Length; slot++)
+        ArgumentNullException.ThrowIfNull(rules);
+        _rwLock.EnterWriteLock();
+        try
         {
-            if (span[slot].ParentSlot == 0 && IsExcludedRootName(slot, span))
+            if (_exclusions.Rules.SequenceEqual(rules)) return;
+            _exclusions = new VolumeExclusions(DriveLetter, rules);
+            RebuildExclusions(rematchNames: true);
+        }
+        finally
+        {
+            _rwLock.ExitWriteLock();
+        }
+    }
+
+    private void RebuildExclusions(bool rematchNames)
+    {
+        Span<FileNode> nodes = CollectionsMarshal.AsSpan(_nodes);
+        _excludedCount = 0;
+        nodes[0].Flags = EntryFlags.IsDirectory;
+        if (_exclusions.ResetPrefixes()) nodes[0].Flags |= EntryFlags.IsExcluded;
+
+        // Parent slots may come after their children in the MFT. Resolve each chain once,
+        // marking on the way up for cycle safety and inheriting exclusions on the way down.
+        var visited = new BitArray(nodes.Length);
+        visited[0] = true;
+        var chain = new Stack<int>(32);
+        Span<char> scratch = stackalloc char[256];
+        for (int i = 1; i < nodes.Length; i++)
+        {
+            for (int current = i; !visited[current]; current = nodes[current].ParentSlot)
             {
-                span[slot].Flags |= EntryFlags.IsExcluded;
-                if ((span[slot].Flags & EntryFlags.IsDirectory) != 0)
+                visited[current] = true;
+                chain.Push(current);
+            }
+
+            while (chain.TryPop(out int slot))
+            {
+                ref FileNode node = ref nodes[slot];
+                scoped ReadOnlySpan<char> name = default;
+                if ((rematchNames && _exclusions.HasNameRules) || node.ParentSlot == 0 ||
+                    ((node.Flags & EntryFlags.IsDirectory) != 0 && _exclusions.HasPrefix(node.ParentSlot)))
                 {
-                    excludedDirs.Add(slot);
+                    ReadOnlySpan<byte> utf8 = _arena.GetSpan(node.NameOffset, node.NameLength);
+                    name = utf8.Length <= scratch.Length || Encoding.UTF8.GetCharCount(utf8) <= scratch.Length
+                        ? scratch[..Encoding.UTF8.GetChars(utf8, scratch)]
+                        : Encoding.UTF8.GetString(utf8);
                 }
+
+                ResolveExclusion(slot, nodes, name, rematchNames);
             }
         }
+    }
 
-        if (excludedDirs.Count == 0)
+    private bool ResolveExclusion(int slot, Span<FileNode> nodes, ReadOnlySpan<char> name, bool rematchNames)
+    {
+        ref FileNode node = ref nodes[slot];
+        node.Flags &= ~EntryFlags.IsExcluded;
+        if (rematchNames)
         {
-            return;
+            node.Flags &= ~EntryFlags.MatchesNameExclusion;
+            if (_exclusions.MatchesName(name)) node.Flags |= EntryFlags.MatchesNameExclusion;
         }
 
-        var excludedSet = new HashSet<int>(excludedDirs);
-        // Multi-pass propagation over nested subtrees (bounded by depth; almost always 1-2 passes).
-        bool changed = true;
-        while (changed)
+        bool prefixChanged = false;
+        bool folderMatch = (node.Flags & EntryFlags.IsDirectory) != 0 &&
+                           _exclusions.MatchFolder(slot, node.ParentSlot, name, out prefixChanged);
+        if (folderMatch || (nodes[node.ParentSlot].Flags & EntryFlags.IsExcluded) != 0 ||
+            (node.Flags & (EntryFlags.MatchesNameExclusion | EntryFlags.IsPendingDirectory)) != 0 ||
+            (node.ParentSlot == 0 && _excludedRootNames.GetAlternateLookup<ReadOnlySpan<char>>().Contains(name)))
         {
-            changed = false;
-            for (int slot = 1; slot < span.Length; slot++)
-            {
-                if ((span[slot].Flags & EntryFlags.IsExcluded) == 0 && excludedSet.Contains(span[slot].ParentSlot))
-                {
-                    span[slot].Flags |= EntryFlags.IsExcluded;
-                    if ((span[slot].Flags & EntryFlags.IsDirectory) != 0)
-                    {
-                        excludedSet.Add(slot);
-                        changed = true;
-                    }
-                }
-            }
+            node.Flags |= EntryFlags.IsExcluded;
+            if ((node.Flags & EntryFlags.IsDeleted) == 0) _excludedCount++;
         }
+
+        return prefixChanged;
+    }
+
+    // Use the existing FRN map and snapshot layout to retain unresolved relationships
+    // across batches. A real directory record fills this slot via the regular update path.
+    private static int ReserveParent(List<FileNode> nodes, FrnMap map, ulong parentFrn)
+    {
+        int slot = nodes.Count;
+        nodes.Add(new FileNode
+        {
+            Frn = parentFrn,
+            ParentSlot = 0,
+            PinyinSlot = -1,
+            Flags = EntryFlags.IsDirectory | EntryFlags.IsPendingDirectory | EntryFlags.IsExcluded
+        });
+        map.Set(parentFrn, slot);
+        return slot;
     }
 
     public void ApplyUsnBatch(IReadOnlyList<RawUsnRecord> records, long newLastUsn)
@@ -304,6 +358,7 @@ public sealed class VolumeIndex : IDisposable
         try
         {
             byte[] scratch = ArrayPool<byte>.Shared.Rent(1024);
+            bool rebuild = false;
             try
             {
                 foreach (RawUsnRecord rec in records)
@@ -319,7 +374,12 @@ public sealed class VolumeIndex : IDisposable
                         if (_frnToSlot.TryGetValue(rec.Frn, out int delSlot))
                         {
                             Span<FileNode> span = CollectionsMarshal.AsSpan(_nodes);
+                            // A placeholder has no live record to delete. Compaction drops it
+                            // as soon as no unresolved children still point to it.
+                            if ((span[delSlot].Flags & EntryFlags.IsPendingDirectory) != 0) continue;
+                            if ((span[delSlot].Flags & EntryFlags.IsExcluded) != 0) _excludedCount--;
                             span[delSlot].Flags |= EntryFlags.IsDeleted;
+                            _exclusions.RemovePrefix(delSlot);
                             _tombstoneCount++;
                             _frnToSlot.Remove(rec.Frn);
                         }
@@ -332,7 +392,11 @@ public sealed class VolumeIndex : IDisposable
                         continue;
                     }
 
-                    int parentSlot = _frnToSlot.TryGetValue(rec.ParentFrn, out int resolvedParent) ? resolvedParent : 0;
+                    if (!_frnToSlot.TryGetValue(rec.ParentFrn, out int parentSlot))
+                    {
+                        parentSlot = ReserveParent(_nodes, _frnToSlot, rec.ParentFrn);
+                        _excludedCount++;
+                    }
                     int maxBytes = Encoding.UTF8.GetMaxByteCount(rec.Name.Length);
                     if (maxBytes > scratch.Length)
                     {
@@ -350,44 +414,32 @@ public sealed class VolumeIndex : IDisposable
                     if ((rec.FileAttributes & (NtfsConstants.FileAttributeHidden | NtfsConstants.FileAttributeSystem)) != 0) flags |= EntryFlags.IsHiddenOrSystem;
                     if (pinyinSlot >= 0) flags |= EntryFlags.HasCjk;
 
-                    bool parentExcluded = parentSlot >= 0 && (_nodes[parentSlot].Flags & EntryFlags.IsExcluded) != 0;
-                    bool rootExcluded = parentSlot == 0 && _excludedRootNames.Contains(rec.Name);
-                    if (parentExcluded || rootExcluded)
+                    bool existed = _frnToSlot.TryGetValue(rec.Frn, out int slot);
+                    bool wasExcluded = existed && (_nodes[slot].Flags & EntryFlags.IsExcluded) != 0;
+                    if (wasExcluded) _excludedCount--;
+                    if (!existed)
                     {
-                        flags |= EntryFlags.IsExcluded;
+                        slot = _nodes.Count;
+                        _nodes.Add(default);
+                        _frnToSlot.Set(rec.Frn, slot);
                     }
 
-                    if (_frnToSlot.TryGetValue(rec.Frn, out int existingSlot))
+                    Span<FileNode> nodes = CollectionsMarshal.AsSpan(_nodes);
+                    nodes[slot] = new FileNode
                     {
-                        // Idempotent in-place update (O(1) directory rename without touching children).
-                        Span<FileNode> span = CollectionsMarshal.AsSpan(_nodes);
-                        bool wasExcluded = (span[existingSlot].Flags & EntryFlags.IsExcluded) != 0;
-                        bool nowExcluded = (flags & EntryFlags.IsExcluded) != 0;
+                        Frn = rec.Frn,
+                        ParentSlot = parentSlot == slot ? 0 : parentSlot,
+                        NameOffset = nameOffset,
+                        NameLength = storedLen,
+                        PinyinSlot = pinyinSlot,
+                        Flags = flags
+                    };
 
-                        span[existingSlot].ParentSlot = parentSlot == existingSlot ? 0 : parentSlot;
-                        span[existingSlot].NameOffset = nameOffset;
-                        span[existingSlot].NameLength = storedLen;
-                        span[existingSlot].PinyinSlot = pinyinSlot;
-                        span[existingSlot].Flags = flags;
-
-                        if (wasExcluded != nowExcluded && (flags & EntryFlags.IsDirectory) != 0)
-                        {
-                            PropagateDirectoryExclusion(existingSlot, nowExcluded);
-                        }
-                    }
-                    else
+                    bool prefixChanged = ResolveExclusion(slot, nodes, rec.Name, rematchNames: true);
+                    bool nowExcluded = (nodes[slot].Flags & EntryFlags.IsExcluded) != 0;
+                    if (existed && (flags & EntryFlags.IsDirectory) != 0 && (prefixChanged || wasExcluded != nowExcluded))
                     {
-                        int newSlot = _nodes.Count;
-                        _nodes.Add(new FileNode
-                        {
-                            Frn = rec.Frn,
-                            ParentSlot = parentSlot == newSlot ? 0 : parentSlot,
-                            NameOffset = nameOffset,
-                            NameLength = storedLen,
-                            PinyinSlot = pinyinSlot,
-                            Flags = flags
-                        });
-                        _frnToSlot.Set(rec.Frn, newSlot);
+                        rebuild = true;
                     }
                 }
             }
@@ -395,6 +447,10 @@ public sealed class VolumeIndex : IDisposable
             {
                 ArrayPool<byte>.Shared.Return(scratch);
             }
+
+            // Ordinary renames stay O(1). Re-evaluate inheritance once per affected batch
+            // without running name regexes again on unchanged entries.
+            if (rebuild) RebuildExclusions(rematchNames: false);
 
             if (newLastUsn > LastUsn)
             {
@@ -404,38 +460,6 @@ public sealed class VolumeIndex : IDisposable
         finally
         {
             _rwLock.ExitWriteLock();
-        }
-    }
-
-    private void PropagateDirectoryExclusion(int rootDirSlot, bool exclude)
-    {
-        Span<FileNode> span = CollectionsMarshal.AsSpan(_nodes);
-        var targetDirs = new HashSet<int> { rootDirSlot };
-        bool changed = true;
-
-        while (changed)
-        {
-            changed = false;
-            for (int slot = 1; slot < span.Length; slot++)
-            {
-                if ((span[slot].Flags & EntryFlags.IsDeleted) != 0) continue;
-                if (targetDirs.Contains(span[slot].ParentSlot))
-                {
-                    if (exclude)
-                    {
-                        span[slot].Flags |= EntryFlags.IsExcluded;
-                    }
-                    else
-                    {
-                        span[slot].Flags &= ~EntryFlags.IsExcluded;
-                    }
-
-                    if ((span[slot].Flags & EntryFlags.IsDirectory) != 0 && targetDirs.Add(slot))
-                    {
-                        changed = true;
-                    }
-                }
-            }
         }
     }
 
@@ -461,9 +485,19 @@ public sealed class VolumeIndex : IDisposable
                 Array.Fill(oldToNew, -1, 0, _nodes.Count);
                 Span<FileNode> oldSpan = CollectionsMarshal.AsSpan(_nodes);
 
+                // Retain only placeholders that still have a live child.
+                for (int i = 1; i < oldSpan.Length; i++)
+                {
+                    int parent = oldSpan[i].ParentSlot;
+                    if ((oldSpan[i].Flags & EntryFlags.IsDeleted) == 0 &&
+                        (oldSpan[parent].Flags & EntryFlags.IsPendingDirectory) != 0)
+                        oldToNew[parent] = 0;
+                }
+
                 for (int i = 0; i < oldSpan.Length; i++)
                 {
                     if ((oldSpan[i].Flags & EntryFlags.IsDeleted) != 0) continue;
+                    if ((oldSpan[i].Flags & EntryFlags.IsPendingDirectory) != 0 && oldToNew[i] < 0) continue;
 
                     int newSlot = newNodes.Count;
                     oldToNew[i] = newSlot;
@@ -500,6 +534,7 @@ public sealed class VolumeIndex : IDisposable
                 _arena = newArena;
                 _pinyinPool = newPinyin;
                 _frnToSlot = newMap;
+                RebuildExclusions(rematchNames: false);
                 return true;
             }
             finally
@@ -608,7 +643,8 @@ public sealed class VolumeIndex : IDisposable
                     parentPath,
                     (node.Flags & EntryFlags.IsDirectory) != 0,
                     hit.Score,
-                    ranges));
+                    ranges,
+                    IsHiddenOrSystem: (node.Flags & EntryFlags.IsHiddenOrSystem) != 0));
             }
 
             double elapsed = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 3);
@@ -700,12 +736,6 @@ public sealed class VolumeIndex : IDisposable
         }
 
         return localMatches;
-    }
-
-    private bool IsExcludedRootName(int slot, Span<FileNode> span)
-    {
-        string name = Encoding.UTF8.GetString(_arena.GetSpan(span[slot].NameOffset, span[slot].NameLength));
-        return _excludedRootNames.Contains(name);
     }
 
     private bool TryResolveScopePathLocked(string scopePath, Span<FileNode> span, Utf8NameArena arena, out int scopeSlot)

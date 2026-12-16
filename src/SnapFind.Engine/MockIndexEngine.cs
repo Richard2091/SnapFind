@@ -76,10 +76,10 @@ public sealed class MockIndexEngine : IIndexEngine
                     a.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                     query.Contains(a, StringComparison.OrdinalIgnoreCase));
 
-                if (nameIdx >= 0 || aliasHit)
+                int[][] ranges = FuzzyMatch.Find(entry.Name, query);
+                if (ranges.Length > 0 || aliasHit)
                 {
-                    int[][] ranges = nameIdx >= 0 ? [[nameIdx, nameIdx + query.Length]] : [];
-                    int bonus = nameIdx == 0 ? 100 : 0;
+                    int bonus = nameIdx == 0 ? 100 : nameIdx < 0 && !aliasHit ? -250 : 0;
                     matches.Add(new SearchResultDto(entry.Name, entry.ParentPath, entry.IsDir, entry.BaseScore + bonus, ranges));
                 }
             }

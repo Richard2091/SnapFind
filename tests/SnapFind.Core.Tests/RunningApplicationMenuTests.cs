@@ -140,7 +140,8 @@ public sealed class RunningApplicationMenuTests
             vm.UpdateResultLimit(2);
             vm.QueryText = "psh";
             for (int i = 0; i < 100 && vm.SelectedItem?.ItemKey != "sys:tool:psh"; i++) await Task.Delay(20);
-            Assert.Equal("sys:tool:psh", Assert.Single(vm.Results).ItemKey);
+            Assert.Equal("sys:tool:psh", vm.SelectedItem!.ItemKey);
+            Assert.Equal(["sys:tool:psh", "sys:tool:psha"], vm.Results.Select(row => row.ItemKey));
             vm.QueryText = ">";
             for (int i = 0; i < 100 && vm.Results.Count != 2; i++) await Task.Delay(20);
             Assert.Equal(2, vm.Results.Count);

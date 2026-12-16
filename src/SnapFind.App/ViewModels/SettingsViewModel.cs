@@ -30,6 +30,7 @@ public sealed record FavoriteFolderItem(string Name, string FullPath);
 public sealed class CommonToolSetting(CommonToolDefinition definition, SettingsViewModel owner) : INotifyPropertyChanged
 {
     public CommonToolDefinition Definition { get; } = definition;
+    public System.Windows.Media.ImageSource Icon => CommonToolIcons.Get(Definition.Id);
     public string Aliases { get; } = string.Join("、", definition.Aliases);
     public string? Source => Definition.PluginName is null ? null : $"来自插件「{Definition.PluginName}」";
 
@@ -115,6 +116,7 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsIntegrationPage));
                 OnPropertyChanged(nameof(IsServicePage));
                 OnPropertyChanged(nameof(IsSortingPage));
+                OnPropertyChanged(nameof(IsQuickSwitchPage));
             }
         }
     }
@@ -125,14 +127,14 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     public bool IsFavoritesPage => _selectedNavIndex == 3;
     public bool IsIntegrationPage => _selectedNavIndex == 4;
     public bool IsServicePage => _selectedNavIndex == 5;
+    public bool IsSortingPage => _selectedNavIndex == 6;
+    public bool IsQuickSwitchPage => _selectedNavIndex == 7;
 
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Bound via WPF instance DataContext.")]
     public int MaxLauncherRecentCount => AppSettings.MaxLauncherRecentCount;
 
     public int MinLauncherResultLimit { get; } = AppSettings.MinLauncherResultLimit;
     public int MaxLauncherResultLimit { get; } = AppSettings.MaxLauncherResultLimit;
-
-    public bool IsSortingPage => _selectedNavIndex == 6;
 
     public bool HasFavoriteFolders => FavoriteFolderItems.Count > 0;
     public bool IsFavoritesEmpty => FavoriteFolderItems.Count == 0;
@@ -165,14 +167,56 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
     public bool EnableQuickSwitch
     {
         get => _getSettings().EnableQuickSwitch;
-        set
-        {
-            if (value != _getSettings().EnableQuickSwitch)
-            {
-                _updateSettings(_getSettings() with { EnableQuickSwitch = value });
-                OnPropertyChanged();
-            }
-        }
+        set => UpdateToggle(_getSettings() with { EnableQuickSwitch = value });
+    }
+
+    public bool ShowQuickSwitchType
+    {
+        get => _getSettings().ShowQuickSwitchType;
+        set => UpdateToggle(_getSettings() with { ShowQuickSwitchType = value });
+    }
+
+    public bool ShowResultType
+    {
+        get => _getSettings().ShowResultType;
+        set => UpdateToggle(_getSettings() with { ShowResultType = value });
+    }
+
+    public bool EnableFolderFilter
+    {
+        get => _getSettings().EnableFolderFilter;
+        set => UpdateToggle(_getSettings() with { EnableFolderFilter = value });
+    }
+
+    public bool EnableFileFilter
+    {
+        get => _getSettings().EnableFileFilter;
+        set => UpdateToggle(_getSettings() with { EnableFileFilter = value });
+    }
+
+    public bool EnableCalculator
+    {
+        get => _getSettings().EnableCalculator;
+        set => UpdateToggle(_getSettings() with { EnableCalculator = value });
+    }
+
+    public bool EnableCommands
+    {
+        get => _getSettings().EnableCommands;
+        set => UpdateToggle(_getSettings() with { EnableCommands = value });
+    }
+
+    public bool EnableCommonTools
+    {
+        get => _getSettings().EnableCommonTools;
+        set => UpdateToggle(_getSettings() with { EnableCommonTools = value });
+    }
+
+    private void UpdateToggle(AppSettings updated, [CallerMemberName] string? propertyName = null)
+    {
+        if (updated == _getSettings()) return;
+        _updateSettings(updated);
+        OnPropertyChanged(propertyName);
     }
 
     public bool EnableExplorerDirectTyping
@@ -417,6 +461,13 @@ public sealed partial class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SelectedHotKeyPreset));
         OnPropertyChanged(nameof(EnableDoubleCtrlHotKey));
         OnPropertyChanged(nameof(EnableQuickSwitch));
+        OnPropertyChanged(nameof(ShowQuickSwitchType));
+        OnPropertyChanged(nameof(ShowResultType));
+        OnPropertyChanged(nameof(EnableFolderFilter));
+        OnPropertyChanged(nameof(EnableFileFilter));
+        OnPropertyChanged(nameof(EnableCalculator));
+        OnPropertyChanged(nameof(EnableCommands));
+        OnPropertyChanged(nameof(EnableCommonTools));
         OnPropertyChanged(nameof(EnableExplorerDirectTyping));
         OnPropertyChanged(nameof(EnableBlankSpaceDoubleClick));
         OnPropertyChanged(nameof(LaunchAtStartup));

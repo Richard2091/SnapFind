@@ -49,6 +49,110 @@ public sealed class DialogJumpService
         => await JumpToTargetAsync(dialogHwnd, targetDir, isDir: true, FileDialogKind.SaveFile, cancellationToken)
             .ConfigureAwait(false);
 
+    internal static bool IsConfirmationTarget(bool isDir, FileDialogKind kind)
+        => isDir ? kind == FileDialogKind.PickFolder : kind == FileDialogKind.OpenFile;
+
+    /// <summary>Only explicit confirmation of a file to open or folder to pick may press IDOK.</summary>
+    public async Task<DialogJumpResult> ConfirmTargetAsync(
+        nint dialogHwnd,
+        string targetPath,
+        bool isDir,
+        FileDialogKind dialogKind,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsConfirmationTarget(isDir, dialogKind))
+        {
+            return await JumpToTargetAsync(dialogHwnd, targetPath, isDir, dialogKind, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (dialogHwnd == 0 || string.IsNullOrWhiteSpace(targetPath) || !System.IO.Path.IsPathFullyQualified(targetPath))
+        {
+            return new DialogJumpResult(DialogJumpStatus.TimeoutFallbackCopyPath, targetPath, null, "无效的目标对话框或路径");
+        }
+
+        string path = isDir ? System.IO.Path.TrimEndingDirectorySeparator(targetPath) : targetPath;
+        string directory = isDir ? path : System.IO.Path.GetDirectoryName(path) ?? path;
+        string? name = isDir ? null : System.IO.Path.GetFileName(path);
+        long started = Environment.TickCount64;
+        try
+        {
+            // The STA can outlive InvokeAsync's timeout. It may prepare the edit, but only a
+            // successful await can dispatch the single click to the verified dialog button.
+            (bool elevated, nint button) = await _staWorker.InvokeAsync(
+                () => Win32Native.IsProcessElevated(dialogHwnd)
+                    ? (true, nint.Zero)
+                    : (false, PrepareConfirmation(dialogHwnd, path, dialogKind, started, cancellationToken)),
+                StaWorkerQueue.DefaultTimeout,
+                "DialogJumpService.Confirm",
+                cancellationToken).ConfigureAwait(false);
+
+            if (elevated)
+            {
+                return ElevatedFallback(dialogHwnd, directory, name);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (button != 0 && Win32Native.GetForegroundWindow() == dialogHwnd &&
+                Win32Native.GetDlgItem(dialogHwnd, 1) == button && Win32Native.IsWindowEnabled(button) &&
+                Environment.TickCount64 - started < StaWorkerQueue.DefaultTimeout.TotalMilliseconds &&
+                Win32Native.PostMessageW(button, Win32Native.BmClick, 0, 0))
+            {
+                return new DialogJumpResult(DialogJumpStatus.SucceededTier1, directory, name, $"已提交 {path}");
+            }
+
+            _staWorker.RecordDegradation("DIALOG_CONFIRM_FALLBACK", $"Could not confirm HWND=0x{dialogHwnd:X}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _staWorker.RecordDegradation("DIALOG_CONFIRM_ERR", ex.Message);
+        }
+
+        return new DialogJumpResult(DialogJumpStatus.TimeoutFallbackCopyPath, directory, name, "无法直接确认，已复制目标路径");
+    }
+
+    private static nint PrepareConfirmation(
+        nint dialogHwnd, string path, FileDialogKind kind, long started, CancellationToken cancellationToken)
+    {
+        if (!FileDialogTracker.IsFileDialogWindow(dialogHwnd) || !Win32Native.IsWindowEnabled(dialogHwnd))
+        {
+            return 0;
+        }
+
+        nint button = Win32Native.GetDlgItem(dialogHwnd, 1);
+        if (!Win32Native.IsWindowVisible(button) || Win32Native.GetWindowClassName(button) != "Button" ||
+            !FileDialogTracker.CanConfirmSelection(kind, Win32Native.GetWindowTextTimeout(dialogHwnd, 40),
+                Win32Native.GetWindowTextTimeout(button, 40)))
+        {
+            return 0;
+        }
+
+        // Only use the common dialog's filename controls (cmb13 / edt1), never the address
+        // bar, search field or an arbitrary Edit. An absolute path avoids a navigation race.
+        nint combo = Win32Native.GetDlgItem(dialogHwnd, FileDialogTracker.FileNameComboId);
+        nint edit = combo != 0
+            ? FindFirstDescendantByClass(combo, "Edit")
+            : Win32Native.GetDlgItem(dialogHwnd, FileDialogTracker.FileNameEditId);
+        if (Win32Native.GetWindowClassName(edit) != "Edit" || !Win32Native.IsWindowVisible(edit) ||
+            !Win32Native.IsWindowEnabled(edit) || cancellationToken.IsCancellationRequested ||
+            Environment.TickCount64 - started >= StaWorkerQueue.DefaultTimeout.TotalMilliseconds)
+        {
+            return 0;
+        }
+
+        nint foreground = Win32Native.GetForegroundWindow();
+        if (foreground != dialogHwnd)
+        {
+            _ = Win32Native.GetWindowThreadProcessId(foreground, out uint pid);
+            if (pid != Environment.ProcessId || !DwmBackdropHelper.ForceActivateWindow(dialogHwnd))
+            {
+                return 0;
+            }
+        }
+
+        return TrySetAndVerifyEdit(edit, path) ? button : 0;
+    }
+
     public async Task<DialogJumpResult> JumpToTargetAsync(
         nint dialogHwnd,
         string targetPath,
@@ -115,16 +219,21 @@ public sealed class DialogJumpService
         }
     }
 
+    private DialogJumpResult ElevatedFallback(nint dialogHwnd, string targetDir, string? fileToSelect)
+    {
+        _staWorker.RecordDegradation("UIPI_BLOCKED", $"Elevated dialog HWND=0x{dialogHwnd:X}");
+        return new DialogJumpResult(
+            DialogJumpStatus.UipiFallbackCopyPath,
+            targetDir,
+            fileToSelect,
+            "管理员权限窗口受 UIPI 保护（已复制路径）");
+    }
+
     private DialogJumpResult ExecuteJumpSta(nint dialogHwnd, string targetDir, string? fileToSelect)
     {
         if (Win32Native.IsProcessElevated(dialogHwnd))
         {
-            _staWorker.RecordDegradation("UIPI_BLOCKED", $"Elevated dialog HWND=0x{dialogHwnd:X}");
-            return new DialogJumpResult(
-                DialogJumpStatus.UipiFallbackCopyPath,
-                targetDir,
-                fileToSelect,
-                "管理员权限窗口受 UIPI 保护（已复制路径）");
+            return ElevatedFallback(dialogHwnd, targetDir, fileToSelect);
         }
 
         nint addressBand = FindFirstDescendantByClass(dialogHwnd, "Address Band Root");
@@ -228,7 +337,7 @@ public sealed class DialogJumpService
             ? [addressBand, .. EnumerateDescendantWindows(addressBand)]
             : [];
 
-        nint item1148 = Win32Native.GetDlgItem(dialogHwnd, 1148);
+        nint item1148 = Win32Native.GetDlgItem(dialogHwnd, FileDialogTracker.FileNameComboId);
         if (item1148 != 0 && !excluded.Contains(item1148))
         {
             nint edit = FindFirstDescendantByClass(item1148, "Edit");
@@ -385,7 +494,7 @@ public sealed class DialogJumpService
         }
     }
 
-    private static bool SetEditAndSubmit(nint editHwnd, string text)
+    private static bool TrySetAndVerifyEdit(nint editHwnd, string text)
     {
         nint res = Win32Native.SendMessageTimeoutW(
             editHwnd,
@@ -394,8 +503,13 @@ public sealed class DialogJumpService
             text,
             Win32Native.SmtoAbortIfHung,
             120,
-            out _);
-        if (res == 0) return false;
+            out nuint accepted);
+        return res != 0 && accepted != 0 && Win32Native.GetWindowTextTimeout(editHwnd, 40) == text;
+    }
+
+    private static bool SetEditAndSubmit(nint editHwnd, string text)
+    {
+        if (!TrySetAndVerifyEdit(editHwnd, text)) return false;
 
         _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyDown, Win32Native.VkReturn, 0x001C0001);
         _ = Win32Native.PostMessageW(editHwnd, Win32Native.WmKeyUp, Win32Native.VkReturn, unchecked((nint)0xC01C0001u));

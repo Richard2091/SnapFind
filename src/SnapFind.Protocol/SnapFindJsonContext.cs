@@ -12,6 +12,7 @@ namespace SnapFind.Protocol;
 [JsonSerializable(typeof(IpcError))]
 [JsonSerializable(typeof(SearchRequest))]
 [JsonSerializable(typeof(SearchResultDto))]
+[JsonSerializable(typeof(FileRule[]))]
 [JsonSerializable(typeof(SearchResponse))]
 [JsonSerializable(typeof(VolumeStatusDto))]
 [JsonSerializable(typeof(StatusResponse))]

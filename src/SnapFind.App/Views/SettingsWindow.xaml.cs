@@ -12,6 +12,7 @@ using SnapFind.Core.Settings;
 using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Themes;
 using SnapFind.Platform.Win32;
+using SnapFind.Protocol;
 using Wpf.Ui.Controls;
 using Button = System.Windows.Controls.Button;
 
@@ -232,6 +233,26 @@ public partial class SettingsWindow : FluentWindow
     private void OnSortCategoryMoved(object sender, ItemMovedEventArgs e) => _vm.MoveSortCategory(e.OldIndex, e.NewIndex);
     private void OnSortRuleMoved(object sender, ItemMovedEventArgs e) => _vm.MoveSortRule(e.OldIndex, e.NewIndex);
     private void OnResetSortingClick(object sender, RoutedEventArgs e) => _vm.ResetSorting();
+
+    private void OnBrowsePriorityFolderClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "选择规则文件夹", Multiselect = false };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _vm.RulePattern = dialog.FolderName;
+        }
+    }
+
+    private async void OnAddPriorityRuleClick(object sender, RoutedEventArgs e)
+        => await _vm.AddPriorityRuleAsync().ConfigureAwait(true);
+
+    private async void OnRemovePriorityRuleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: FileRule rule })
+        {
+            await _vm.RemovePriorityRuleAsync(rule).ConfigureAwait(true);
+        }
+    }
 
     private void OnAddSortCategoryClick(object sender, RoutedEventArgs e)
     {

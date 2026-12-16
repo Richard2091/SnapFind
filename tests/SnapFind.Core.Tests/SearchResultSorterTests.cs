@@ -22,15 +22,88 @@ public sealed class SearchResultSorterTests
     private static string[] Keys(IEnumerable<UnifiedSearchItem> items) => items.Select(i => i.ItemKey).ToArray();
 
     [Fact]
-    public void DefaultSettings_PreserveLegacyScoreOrdering()
+    public void DefaultSettings_PrioritizeAppsThenFolders_ExplicitEmptyListMixesByScore()
     {
         UnifiedSearchItem low = File(@"D:\a\low.txt", 100);
         UnifiedSearchItem high = File(@"D:\a\high.txt", 900);
         UnifiedSearchItem mid = Folder(@"D:\a\mid", 500);
+        UnifiedSearchItem app = App("App", 50);
+        UnifiedSearchItem[] hits = [low, high, mid, app];
+        var sorter = new SearchResultSorter();
 
-        List<UnifiedSearchItem> sorted = new SearchResultSorter().Sort([low, high, mid], new SortingSettings(), "x");
+        Assert.Equal(Keys([app, mid, high, low]), Keys(sorter.Sort(hits, new SortingSettings(), "x")));
+        var mixed = new SortingSettings { CategoryPriority = [] }.Normalize();
+        Assert.Equal(Keys([high, mid, low, app]), Keys(sorter.Sort(hits, mixed, "x")));
+    }
 
-        Assert.Equal(Keys([high, mid, low]), Keys(sorted));
+    [Fact]
+    public void FilePriority_RespectsPathBoundariesAndMoreSpecificOverrides_WithinCategories()
+    {
+        var sorter = new SearchResultSorter();
+        var settings = new SortingSettings
+        {
+            PriorityRules =
+            [
+                new(FilePriority.Low, @"D:\cache"),
+                new(FilePriority.High, @"d:\cache\work\"),
+                new(FilePriority.Normal, @"D:\cache\work\archive")
+            ]
+        };
+        var low = File(@"D:\cache\report.txt", 900);
+        var folder = Folder(@"D:\cache\logs", 1);
+        var ordinary = File(@"D:\cached\other.txt", 300);
+        var archive = File(@"D:\cache\work\archive\old.txt", 400);
+        var high = File(@"D:\Cache\Work\report.txt", 2);
+        var sorted = sorter.Sort([low, ordinary, high, archive, folder], settings, "");
+        Assert.Equal(Keys([folder, high, archive, ordinary, low]), Keys(sorted));
+
+        var reset = settings with { PriorityRules = [] };
+        Assert.Equal(Keys([low, high]), Keys(sorter.Sort([high, low], reset, "")));
+    }
+
+    [Fact]
+    public void DefaultPriorityRules_ExpandVariablesAndTreatExtensionlessFilesSeparatelyFromFolders()
+    {
+        var settings = new SortingSettings().Normalize();
+        var sorter = new SearchResultSorter();
+        var normal = File(Environment.ExpandEnvironmentVariables(@"%ProgramData%\Microsoft\Windows\Start Menu\entry.lnk"), 1);
+        var low = File(Environment.ExpandEnvironmentVariables(@"%ProgramData%\cache\entry.txt"), 20);
+        var noExtension = File(@"D:\sample\LICENSE", 10);
+        var dotFile = File(@"D:\sample\.gitignore", 9);
+        var directory = Folder(@"D:\sample\project", 1);
+        var modules = Folder(@"D:\sample\NODE_MODULES", 5);
+        var sorted = sorter.Sort([low, noExtension, dotFile, modules, directory, normal], settings, "");
+        Assert.Equal(Keys([directory, modules, normal, low, noExtension, dotFile]), Keys(sorted));
+        Assert.Contains(settings.PriorityRules, rule => rule.Pattern == "%ProgramData%");
+    }
+
+    [Fact]
+    public void NamePriority_MatchesOnlyTheName_IgnoresInvalidRulesAndRespondsToHiddenSwitch()
+    {
+        var sorter = new SearchResultSorter();
+        var settings = new SortingSettings
+        {
+            PriorityRules =
+            [
+                new(FilePriority.Low, @"\.tmp$", true),
+                new(FilePriority.High, "^report", true),
+                new(FilePriority.Normal, "^report", true),
+                new(FilePriority.High, @"D:\work"),
+                new(FilePriority.Low, @"d:\WORK\"),
+                new(FilePriority.Low, "relative-path"),
+                new(FilePriority.High, "[", true),
+                new((FilePriority)999, ".*", true)
+            ]
+        }.Normalize();
+        Assert.Equal(3, settings.PriorityRules.Count);
+        var high = File(@"D:\sample\Report.tmp", 2);
+        var middle = File(@"D:\report\unrelated.txt", 8);
+        var temporary = File(@"D:\sample\junk.tmp", 9);
+        var hidden = File(@"D:\work\private.txt", 10) with { IsHiddenOrSystem = true };
+        UnifiedSearchItem[] hits = [temporary, high, middle, hidden];
+        Assert.Equal(Keys([high, middle, hidden, temporary]), Keys(sorter.Sort(hits, settings, "")));
+        settings = settings with { DeprioritizeHiddenAndSystem = false };
+        Assert.Equal(Keys([hidden, high, middle, temporary]), Keys(sorter.Sort(hits, settings, "")));
     }
 
     [Fact]
@@ -212,7 +285,7 @@ public sealed class SearchResultSorterTests
         {
             var store = new AppSettingsStore(path);
             AppSettings defaults = store.Load();
-            Assert.Empty(defaults.Sorting.CategoryPriority);
+            Assert.Equal(SortingSettings.DefaultCategoryPriority, defaults.Sorting.CategoryPriority);
             Assert.Equal(SortingSettings.DefaultGlobalRules, defaults.Sorting.GlobalRules);
 
             store.Save(defaults with
@@ -233,7 +306,7 @@ public sealed class SearchResultSorterTests
             // Settings written by older builds have no "sorting" node at all.
             System.IO.File.WriteAllText(path, """{ "themeId": "win11-mica", "favoriteFolders": [] }""");
             AppSettings legacy = store.Load();
-            Assert.Empty(legacy.Sorting.CategoryPriority);
+            Assert.Equal(SortingSettings.DefaultCategoryPriority, legacy.Sorting.CategoryPriority);
             Assert.Equal(SortingSettings.DefaultGlobalRules, legacy.Sorting.GlobalRules);
         }
         finally
@@ -268,19 +341,19 @@ public sealed class SearchResultSorterTests
         {
             await using var frecency = new FrecencyStore(Path.Combine(tempDir, "frecency.db"));
             await frecency.InitializeAsync();
-            // Launch the document twice so it clearly leads under the default (smart score) ordering.
+            // Launch the document twice so it clearly leads with type grouping disabled.
             await frecency.RecordLaunchAsync(@"D:\Work\report.docx", "report.docx", @"D:\Work", false);
             await frecency.RecordLaunchAsync(@"D:\Work\report.docx", "report.docx", @"D:\Work", false);
             await frecency.RecordLaunchAsync(@"D:\Work\Reports", "Reports", @"D:\Work", true, kind: "folder");
 
-            SortingSettings current = new();
+            SortingSettings current = new() { CategoryPriority = [] };
             var orchestrator = new SearchOrchestrator(frecency, null, [new StubAppsPlugin()], sortingProvider: () => current);
 
             List<SearchBatchResult> batches = [];
             await orchestrator.SearchProgressiveAsync("report", batches.Add, CancellationToken.None);
             Assert.Equal(@"D:\Work\report.docx", batches[^1].Items[0].ItemKey);
 
-            current = new SortingSettings { CategoryPriority = [ResultCategory.Application, ResultCategory.Folder] };
+            current = new SortingSettings();
             batches.Clear();
             await orchestrator.SearchProgressiveAsync("report", batches.Add, CancellationToken.None);
 

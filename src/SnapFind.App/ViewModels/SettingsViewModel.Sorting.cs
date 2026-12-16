@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using SnapFind.App.Services;
 using SnapFind.Core.Search.Sorting;
 using SnapFind.Core.Settings;
+using SnapFind.Protocol;
 using Wpf.Ui.Controls;
 
 namespace SnapFind.App.ViewModels;
@@ -36,11 +38,15 @@ public sealed record SortCategoryChip(ResultCategory Category, string DisplayNam
 public sealed record SortRuleChip(SortCriterion Criterion, string DisplayName, string Description, SymbolRegular Symbol);
 
 /// <summary>
-/// "结果排序" page: type-priority list + global rule list, both drag-reorderable and persisted immediately.
+/// "结果排序" page: type priority, file rules, and global sorting.
 /// </summary>
 public sealed partial class SettingsViewModel
 {
     private string _sortShadowHint = string.Empty;
+    private int _priorityGroupIndex;
+    private int _ruleKindIndex;
+    private string _rulePattern = string.Empty;
+    private bool _savingExclusions;
 
     public ObservableCollection<SortCategoryRow> SortCategories { get; } = [];
     public ObservableCollection<SortCategoryChip> AvailableSortCategories { get; } = [];
@@ -54,29 +60,174 @@ public sealed partial class SettingsViewModel
     public bool IsSortRulesEmpty => SortRules.Count == 0;
     public bool HasAvailableSortRules => AvailableSortRules.Count > 0;
 
-    public string SortCategorySummary
+    public int PriorityGroupIndex
     {
-        get
+        get => _priorityGroupIndex;
+        set
         {
-            IReadOnlyList<ResultCategory> list = _getSettings().Sorting.CategoryPriority;
-            if (list.Count == 0) return "未启用 · 所有类型混合排序";
-
-            IEnumerable<string> names = list.Select(SortingDisplayCatalog.GetName);
-            return list.Count == SortCatalog.AllCategories.Count
-                ? string.Join(" › ", names)
-                : string.Join(" › ", names) + " › 其余类型";
+            if (value is < 0 or > 3 || value == _priorityGroupIndex) return;
+            _priorityGroupIndex = value;
+            OnPropertyChanged();
+            RefreshPriorityRules();
         }
     }
 
-    public string SortRuleSummary
+    // The shared index policy is intentionally outside SortingSettings, including when resetting defaults.
+    private FilePriority? PersonalPriority => PriorityGroupIndex switch
     {
-        get
+        0 => FilePriority.High,
+        1 => FilePriority.Normal,
+        2 => FilePriority.Low,
+        _ => null
+    };
+
+    public bool IsLowPriority => PersonalPriority == FilePriority.Low;
+    public bool IsMachinePolicy => PersonalPriority is null;
+    public bool CanEditPriorityRules => !_savingExclusions;
+    public IReadOnlyList<FileRule> VisiblePriorityRules { get; private set; } = [];
+    public bool NoPriorityRules => VisiblePriorityRules.Count == 0;
+    public string HighLabel => $"高 · {CountPriority(FilePriority.High)}";
+    public string NormalLabel => $"正常 · {CountPriority(FilePriority.Normal)}";
+    public string LowLabel => $"不常用文件 · {CountPriority(FilePriority.Low)}";
+    public string ExclusionsLabel => $"不索引 · {(IsMachinePolicy ? VisiblePriorityRules.Count : MachineExclusions.Current.Count)}";
+    private int CountPriority(FilePriority priority) => _getSettings().Sorting.PriorityRules.Count(r => r.Priority == priority);
+
+    public string PriorityHint => PersonalPriority switch
+    {
+        FilePriority.High => "匹配的结果排在同类型的其他结果之前。",
+        FilePriority.Normal => "按正常顺序排列，可为不常用目录中的子目录设置例外。",
+        FilePriority.Low => "匹配的结果仍能搜到，但排在同类型的其他结果之后。",
+        _ => "所有用户 · 需要管理员权限。增删规则会改变这台电脑的共享索引。"
+    };
+
+    public bool DeprioritizeHiddenAndSystem
+    {
+        get => _getSettings().Sorting.DeprioritizeHiddenAndSystem;
+        set
         {
-            IReadOnlyList<SortRule> rules = _getSettings().Sorting.GlobalRules;
-            return rules.Count == 0
-                ? "未设置 · 按综合相关度与名称兜底"
-                : string.Join(" › ", rules.Select(r => $"{SortingDisplayCatalog.GetName(r.Criterion)}（{SortingDisplayCatalog.GetDirectionLabel(r.Criterion, r.Direction)}）"));
+            if (value != DeprioritizeHiddenAndSystem)
+                UpdateSorting(_getSettings().Sorting with { DeprioritizeHiddenAndSystem = value });
         }
+    }
+
+    public int RuleKindIndex
+    {
+        get => _ruleKindIndex;
+        set
+        {
+            if (value is not (0 or 1) || value == _ruleKindIndex) return;
+            _ruleKindIndex = value;
+            RulePattern = string.Empty;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsFolderRule));
+            OnPropertyChanged(nameof(RulePlaceholder));
+        }
+    }
+
+    public bool IsFolderRule => RuleKindIndex == 0;
+    public string RulePlaceholder => IsFolderRule ? @"文件夹路径，如 %USERPROFILE%\工作" : @"名称正则，如 \.tmp$";
+
+    public string RulePattern
+    {
+        get => _rulePattern;
+        set
+        {
+            if (_rulePattern == value) return;
+            _rulePattern = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public async Task AddPriorityRuleAsync()
+    {
+        if (_savingExclusions) return;
+        string pattern = IsFolderRule ? RulePattern.Trim().Trim('"') : RulePattern;
+        var rule = new FileRule(pattern, !IsFolderRule);
+        if (!rule.TryNormalize(out FileRule normalized))
+        {
+            FeedbackMessage = IsFolderRule
+                ? "请填写本地文件夹的完整路径，可使用 %USERPROFILE% 等环境变量"
+                : "请检查正则表达式，最多 512 个字符，不支持环视或反向引用";
+            return;
+        }
+
+        if (PersonalPriority is { } priority)
+        {
+            SortingSettings sorting = _getSettings().Sorting;
+            // Normalize keeps the first equivalent path or expression, so re-adding a rule moves it here.
+            var added = new PriorityRule(priority, pattern, rule.IsRegex);
+            UpdateSorting(sorting with { PriorityRules = [added, .. sorting.PriorityRules] });
+            FeedbackMessage = "已更新文件优先级";
+        }
+        else
+        {
+            MachineExclusions.Reload();
+            IReadOnlyList<FileRule> current = MachineExclusions.Current;
+            if (current.Any(r => r.IsRegex == rule.IsRegex &&
+                string.Equals(r.Pattern, normalized.Pattern, rule.IsRegex ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)))
+            {
+                RefreshPriorityRules();
+                FeedbackMessage = "这条不索引规则已存在";
+                return;
+            }
+            if (!await SaveExclusionsAsync([normalized, .. current]).ConfigureAwait(true)) return;
+        }
+
+        RulePattern = string.Empty;
+    }
+
+    public async Task RemovePriorityRuleAsync(FileRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        if (_savingExclusions || !VisiblePriorityRules.Contains(rule)) return;
+        if (PersonalPriority is { } priority)
+        {
+            SortingSettings sorting = _getSettings().Sorting;
+            var removed = new PriorityRule(priority, rule.Pattern, rule.IsRegex);
+            UpdateSorting(sorting with { PriorityRules = sorting.PriorityRules.Where(r => r != removed).ToArray() });
+            FeedbackMessage = "已移除优先级规则";
+        }
+        else
+        {
+            MachineExclusions.Reload();
+            await SaveExclusionsAsync(MachineExclusions.Current.Where(r => r != rule).ToArray()).ConfigureAwait(true);
+        }
+    }
+
+    private async Task<bool> SaveExclusionsAsync(IReadOnlyList<FileRule> rules)
+    {
+        _savingExclusions = true;
+        OnPropertyChanged(nameof(CanEditPriorityRules));
+        try
+        {
+            string? error = await MachineExclusionEditor.SaveAsync(rules).ConfigureAwait(true);
+            FeedbackMessage = error ?? "已为这台电脑的所有用户更新不索引规则";
+            return error is null;
+        }
+        finally
+        {
+            _savingExclusions = false;
+            OnPropertyChanged(nameof(CanEditPriorityRules));
+            RefreshPriorityRules();
+        }
+    }
+
+    private void RefreshPriorityRules()
+    {
+        VisiblePriorityRules = PersonalPriority is { } priority
+            ? _getSettings().Sorting.PriorityRules.Where(r => r.Priority == priority)
+                .Select(r => new FileRule(r.Pattern, r.IsRegex)).ToArray()
+            : MachineExclusions.Current;
+        OnPropertyChanged(nameof(VisiblePriorityRules));
+        OnPropertyChanged(nameof(NoPriorityRules));
+        OnPropertyChanged(nameof(HighLabel));
+        OnPropertyChanged(nameof(NormalLabel));
+        OnPropertyChanged(nameof(LowLabel));
+        OnPropertyChanged(nameof(ExclusionsLabel));
+        OnPropertyChanged(nameof(PriorityHint));
+        OnPropertyChanged(nameof(IsLowPriority));
+        OnPropertyChanged(nameof(IsMachinePolicy));
+        OnPropertyChanged(nameof(DeprioritizeHiddenAndSystem));
     }
 
     public string SortShadowHint
@@ -164,7 +315,7 @@ public sealed partial class SettingsViewModel
     public void ResetSorting()
     {
         UpdateSorting(new SortingSettings());
-        FeedbackMessage = "已恢复默认排序：不分组，按综合相关度排序";
+        FeedbackMessage = "已恢复默认排序，应用程序排在最前，其次是文件夹";
     }
 
     private void UpdateSorting(SortingSettings sorting)
@@ -236,8 +387,7 @@ public sealed partial class SettingsViewModel
         OnPropertyChanged(nameof(HasSortRules));
         OnPropertyChanged(nameof(IsSortRulesEmpty));
         OnPropertyChanged(nameof(HasAvailableSortRules));
-        OnPropertyChanged(nameof(SortCategorySummary));
-        OnPropertyChanged(nameof(SortRuleSummary));
+        RefreshPriorityRules();
     }
 
     /// <summary>

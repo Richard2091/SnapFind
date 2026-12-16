@@ -10,6 +10,7 @@ internal static unsafe partial class Win32Native
     public const int WmSetText = 0x000C;
     public const int WmGetText = 0x000D;
     public const int WmGetTextLength = 0x000E;
+    public const uint BmClick = 0x00F5;
     public const int WmKeyDown = 0x0100;
     public const int WmKeyUp = 0x0101;
     public const int WmLButtonDown = 0x0201;
@@ -285,6 +286,12 @@ internal static unsafe partial class Win32Native
     }
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int SHParseDisplayName(string name, nint context, out nint pidl, uint attrs, nint result);
+
+    [LibraryImport("shell32.dll", EntryPoint = "SHGetFileInfoW")]
+    public static partial nint GetShellItemInfo(nint pidl, uint attrs, ref ShFileInfoW info, uint size, uint flags);
+
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint SHGetFileInfoW(
         string pszPath,
         uint dwFileAttributes,
@@ -346,6 +353,10 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool IsWindowVisible(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowEnabled(nint hwnd);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

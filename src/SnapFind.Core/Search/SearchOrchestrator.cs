@@ -5,6 +5,7 @@ using SnapFind.Core.Ipc;
 using SnapFind.Core.Metadata;
 using SnapFind.Core.Plugins;
 using SnapFind.Core.Search.Sorting;
+using SnapFind.Core.Settings;
 using SnapFind.PluginSdk;
 using SnapFind.Protocol;
 
@@ -20,10 +21,13 @@ public sealed record UnifiedSearchItem(
     int[][] MatchRanges,
     ISnapFindPlugin? OwnerPlugin = null,
     SearchResultItem? PluginPayload = null,
-    bool DelegatesExecution = false)
+    bool DelegatesExecution = false,
+    bool IsHiddenOrSystem = false)
 {
     // 查询线程已读取插件元数据，界面展示时无需再次调用插件。
     public string? PluginId { get; init; }
+    public bool IsExactTool => !DelegatesExecution && PluginId == "snapfind.system" &&
+                               PluginPayload is { } payload && CommonToolMatch.IsExact(payload.BaseScore);
 }
 
 public sealed record SearchBatchResult(
@@ -43,7 +47,8 @@ public sealed class SearchOrchestrator
     private const int PluginCircuitBreakThreshold = 3;
     private static readonly TimeSpan PluginCircuitCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ModifiedTimeProbeBudget = TimeSpan.FromMilliseconds(40);
-    private static readonly SortingSettings DefaultSorting = new();
+    private static readonly AppSettings DefaultSettings = new();
+    private static readonly CommonToolDefinition SettingsTool = CommonToolRegistry.BuiltIns.Single(tool => tool.Id == "opt");
 
     private readonly FrecencyStore _frecency;
     private readonly SnapFindIpcClient? _ipcClient;
@@ -54,6 +59,7 @@ public sealed class SearchOrchestrator
     private readonly ConcurrentDictionary<string, string> _pluginLastErrors = new(StringComparer.OrdinalIgnoreCase);
     private volatile int _emptyQueryRecentLimit;
     private volatile int _launcherResultLimit = MaxDisplayResults;
+    private readonly Func<AppSettings> _getSettings;
     private readonly Func<SortingSettings> _getSorting;
     private readonly FileTimestampCache? _timestamps;
     private readonly SearchResultSorter _sorter;
@@ -64,13 +70,15 @@ public sealed class SearchOrchestrator
         IReadOnlyList<ISnapFindPlugin> builtInPlugins,
         IReadOnlyList<ISnapFindPlugin>? extensionPlugins = null,
         Func<SortingSettings>? sortingProvider = null,
-        FileTimestampCache? timestamps = null)
+        FileTimestampCache? timestamps = null,
+        Func<AppSettings>? settingsProvider = null)
     {
         _frecency = frecency;
         _ipcClient = ipcClient;
         _builtInPlugins = builtInPlugins;
         _extensionPlugins = extensionPlugins ?? [];
-        _getSorting = sortingProvider ?? (static () => DefaultSorting);
+        _getSettings = settingsProvider ?? (static () => DefaultSettings);
+        _getSorting = sortingProvider ?? (() => _getSettings().Sorting);
         _timestamps = timestamps;
         _sorter = new SearchResultSorter(frecency, timestamps);
     }
@@ -114,23 +122,24 @@ public sealed class SearchOrchestrator
             .ToList();
     }
 
-    public static void ParseFilterPrefix(string rawTrimmed, out string effectiveQuery, out SearchFilter filter)
+    public static void ParseFilterPrefix(
+        string rawTrimmed, out string effectiveQuery, out SearchFilter filter, AppSettings? settings = null)
     {
-        if (rawTrimmed.StartsWith("folder:", StringComparison.OrdinalIgnoreCase))
+        if (settings?.EnableFolderFilter != false && rawTrimmed.StartsWith("folder:", StringComparison.OrdinalIgnoreCase))
         {
             filter = SearchFilter.Folder;
             effectiveQuery = rawTrimmed["folder:".Length..].Trim();
             return;
         }
 
-        if (rawTrimmed.StartsWith("f:", StringComparison.OrdinalIgnoreCase))
+        if (settings?.EnableFolderFilter != false && rawTrimmed.StartsWith("f:", StringComparison.OrdinalIgnoreCase))
         {
             filter = SearchFilter.Folder;
             effectiveQuery = rawTrimmed["f:".Length..].Trim();
             return;
         }
 
-        if (rawTrimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        if (settings?.EnableFileFilter != false && rawTrimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
             filter = SearchFilter.File;
             effectiveQuery = rawTrimmed["file:".Length..].Trim();
@@ -141,6 +150,33 @@ public sealed class SearchOrchestrator
         effectiveQuery = rawTrimmed;
     }
 
+    public static bool IsCommandQuery(string trimmed, AppSettings settings)
+        => (settings.EnableCalculator && trimmed.StartsWith('=')) ||
+           (settings.EnableCommands && trimmed.StartsWith('>'));
+
+    // Also checked at execution time: a setting can change while a previous batch is still visible.
+    public bool IsResultEnabled(string itemKey, string query)
+    {
+        if (itemKey.StartsWith("calc:", StringComparison.Ordinal)) return _getSettings().EnableCalculator;
+        if (!itemKey.StartsWith("sys:", StringComparison.Ordinal)) return true;
+
+        AppSettings settings = _getSettings();
+        string term = query.Trim();
+        bool commandMode = term.StartsWith('>');
+        if (commandMode)
+        {
+            if (!settings.EnableCommands) return false;
+            term = term[1..].TrimStart();
+        }
+
+        // Matches on the tool name or its "opt" alias share a key with the >settings command.
+        bool isOpt = itemKey == "sys:settings" && CommonToolMatch.Score(SettingsTool, term) > 0;
+        if (!isOpt && !itemKey.StartsWith("sys:tool:", StringComparison.Ordinal)) return settings.EnableCommands;
+
+        string id = isOpt ? "opt" : itemKey["sys:tool:".Length..];
+        return settings.EnableCommonTools && !settings.DisabledCommonTools.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
+
     public async Task SearchProgressiveAsync(
         string rawQuery,
         Action<SearchBatchResult> onBatch,
@@ -149,6 +185,7 @@ public sealed class SearchOrchestrator
         ArgumentNullException.ThrowIfNull(onBatch);
         long start = Stopwatch.GetTimestamp();
         string trimmed = rawQuery.Trim();
+        AppSettings settings = _getSettings();
         IReadOnlyList<ISnapFindPlugin> extensions = _extensionPlugins;
 
         // Truncate only the display copy. Later batches must still rank against all earlier candidates.
@@ -187,9 +224,9 @@ public sealed class SearchOrchestrator
         }
 
         List<ISnapFindPlugin> globalExtensions = extensions.Where(p => p.Metadata.TriggerKeywords.Count == 0).ToList();
-        ParseFilterPrefix(trimmed, out string effectiveQuery, out SearchFilter filter);
+        ParseFilterPrefix(trimmed, out string effectiveQuery, out SearchFilter filter, settings);
         bool hasFilterPrefix = filter != SearchFilter.All;
-        bool isCommandPrefix = !hasFilterPrefix && (trimmed.StartsWith('=') || trimmed.StartsWith('>'));
+        bool isCommandPrefix = IsCommandQuery(trimmed, settings);
 
         var merged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
 
@@ -207,7 +244,10 @@ public sealed class SearchOrchestrator
         int recentAdded = 0;
         foreach (HotMatch hot in hotHits)
         {
-            if (hasFilterPrefix && !FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (!IsResultEnabled(hot.Entry.ItemKey, trimmed)) continue;
+            bool localPath = FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey);
+            if (hasFilterPrefix && !localPath) continue;
+            if (localPath && MachineExclusions.IsExcluded(hot.Entry.ItemKey)) continue;
             if (filter == SearchFilter.Folder && !hot.Entry.IsDir) continue;
             if (filter == SearchFilter.File && hot.Entry.IsDir) continue;
             if (isRecentList && recentAdded++ >= recentLimit) break;
@@ -219,7 +259,7 @@ public sealed class SearchOrchestrator
                 hot.Entry.IsDir,
                 hot.Score,
                 hot.Entry.Kind,
-                ComputeSimpleRanges(hot.Entry.Title, effectiveQuery));
+                FuzzyMatch.Find(hot.Entry.Title, effectiveQuery));
             merged[item.ItemKey] = item;
         }
 
@@ -227,7 +267,8 @@ public sealed class SearchOrchestrator
         {
             var builtInQuery = new SearchQuery(rawQuery, trimmed);
             List<UnifiedSearchItem> builtInItems = await QueryPluginsSafeAsync(
-                    _builtInPlugins.Select(p => (p, builtInQuery)).ToList(),
+                    _builtInPlugins.Where(p => settings.EnableCalculator || p.Metadata.Id != "snapfind.calc")
+                        .Select(p => (p, builtInQuery)).ToList(),
                     delegatesExecution: false,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -276,12 +317,9 @@ public sealed class SearchOrchestrator
                         dto.IsDir,
                         finalScore,
                         dto.IsDir ? "folder" : "file",
-                        dto.MatchRanges);
-
-                    if (!merged.TryGetValue(fullPath, out UnifiedSearchItem? existing) || candidate.FinalScore > existing.FinalScore)
-                    {
-                        merged[fullPath] = candidate;
-                    }
+                        dto.MatchRanges,
+                        IsHiddenOrSystem: dto.IsHiddenOrSystem);
+                    MergeIndexHit(merged, candidate);
                 }
 
                 // Lazily prune local Frecency entries that weren't confirmed by the live NTFS index.
@@ -356,6 +394,7 @@ public sealed class SearchOrchestrator
         foreach (HotMatch hot in hotHits)
         {
             if (!FrecencyStore.IsLocalFileSystemPath(hot.Entry.ItemKey)) continue;
+            if (MachineExclusions.IsExcluded(hot.Entry.ItemKey)) continue;
             if (filter == SearchFilter.Folder && !hot.Entry.IsDir) continue;
             if (filter == SearchFilter.File && hot.Entry.IsDir) continue;
 
@@ -366,7 +405,7 @@ public sealed class SearchOrchestrator
                 hot.Entry.IsDir,
                 hot.Score,
                 hot.Entry.IsDir ? "folder" : "file",
-                ComputeSimpleRanges(hot.Entry.Title, trimmed));
+                FuzzyMatch.Find(hot.Entry.Title, trimmed));
             merged[item.ItemKey] = item;
         }
 
@@ -405,12 +444,9 @@ public sealed class SearchOrchestrator
                     dto.IsDir,
                     finalScore,
                     dto.IsDir ? "folder" : "file",
-                    dto.MatchRanges);
-
-                if (!merged.TryGetValue(fullPath, out UnifiedSearchItem? existing) || candidate.FinalScore > existing.FinalScore)
-                {
-                    merged[fullPath] = candidate;
-                }
+                    dto.MatchRanges,
+                    IsHiddenOrSystem: dto.IsHiddenOrSystem);
+                MergeIndexHit(merged, candidate);
             }
 
             onBatch(new SearchBatchResult(
@@ -455,8 +491,12 @@ public sealed class SearchOrchestrator
                 RecordPluginSuccess(id);
 
                 List<UnifiedSearchItem> mapped = new(items.Count);
+                string highlightQuery = id == "snapfind.system" && query.QueryText.StartsWith('>')
+                    ? query.QueryText[1..].TrimStart()
+                    : query.QueryText;
                 foreach (SearchResultItem item in items)
                 {
+                    if (!IsResultEnabled(item.ItemKey, query.RawText)) continue;
                     double boost = _frecency.GetBoost(item.ItemKey);
                     mapped.Add(new UnifiedSearchItem(
                         item.ItemKey,
@@ -465,7 +505,7 @@ public sealed class SearchOrchestrator
                         false,
                         item.BaseScore + boost,
                         item.IconKey ?? "plugin",
-                        ComputeSimpleRanges(item.Title, query.QueryText),
+                        FuzzyMatch.Find(item.Title, highlightQuery),
                         plugin,
                         item,
                         delegatesExecution) { PluginId = id });
@@ -522,6 +562,19 @@ public sealed class SearchOrchestrator
         }
     }
 
+    private static void MergeIndexHit(Dictionary<string, UnifiedSearchItem> merged, UnifiedSearchItem candidate)
+    {
+        if (!merged.TryGetValue(candidate.ItemKey, out UnifiedSearchItem? existing) || candidate.FinalScore > existing.FinalScore)
+        {
+            merged[candidate.ItemKey] = candidate;
+        }
+        else if (candidate.IsHiddenOrSystem && !existing.IsHiddenOrSystem)
+        {
+            // History carries the stronger score here, but only the index knows file attributes.
+            merged[candidate.ItemKey] = existing with { IsHiddenOrSystem = true };
+        }
+    }
+
     private static void MergeItems(Dictionary<string, UnifiedSearchItem> merged, IEnumerable<UnifiedSearchItem> incoming)
     {
         foreach (UnifiedSearchItem item in incoming)
@@ -547,13 +600,27 @@ public sealed class SearchOrchestrator
             await _timestamps.PrefetchAsync(merged.Keys.ToList(), ModifiedTimeProbeBudget, cancellationToken).ConfigureAwait(false);
         }
 
-        // Only complete aliases produce unprefixed built-in system hits. Keep that single hit
-        // ahead of same-named programs even when the user's category priority favors files.
-        UnifiedSearchItem? command = query.StartsWith('>') ? null : merged.Values.FirstOrDefault(static item =>
-            !item.DelegatesExecution && item.OwnerPlugin?.Metadata.Id == "snapfind.system");
-        if (command is null) return _sorter.Sort(merged.Values, sorting, query, MaxDisplayResults);
-        List<UnifiedSearchItem> results = _sorter.Sort(merged.Values.Where(item => item != command), sorting, query, MaxDisplayResults - 1);
-        results.Insert(0, command);
+        // Only a complete tool name or alias takes precedence over the user's type groups.
+        UnifiedSearchItem? command = merged.Values.FirstOrDefault(static item => item.IsExactTool);
+        if (command is not null)
+        {
+            var exact = _sorter.Sort(merged.Values.Where(item => item != command), sorting, query, MaxDisplayResults - 1);
+            exact.Insert(0, command);
+            return exact;
+        }
+
+        // Outside command mode the system plugin returns only tools matching this query.
+        // Keep normal ordering unless category grouping would hide every built-in tool.
+        static bool IsBuiltInTool(UnifiedSearchItem item) =>
+            !item.DelegatesExecution && item.PluginId == "snapfind.system" && item.PluginPayload is not null &&
+            !item.ItemKey.StartsWith("sys:tool:plugin:", StringComparison.Ordinal);
+
+        UnifiedSearchItem? bestTool = query.Length == 0 || query.StartsWith('>') ? null
+            : merged.Values.Where(IsBuiltInTool).MaxBy(static item => item.PluginPayload!.BaseScore);
+        int limit = bestTool is null ? MaxDisplayResults : _launcherResultLimit;
+        var results = _sorter.Sort(merged.Values, sorting, query, limit);
+        if (bestTool is not null && results.Count > 1 && !results.Exists(IsBuiltInTool))
+            results[^1] = bestTool;
         return results;
     }
 
@@ -571,12 +638,5 @@ public sealed class SearchOrchestrator
         }
 
         return list;
-    }
-
-    private static int[][] ComputeSimpleRanges(string title, string query)
-    {
-        if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(title)) return [];
-        int idx = title.IndexOf(query, StringComparison.OrdinalIgnoreCase);
-        return idx >= 0 ? [[idx, idx + query.Length]] : [];
     }
 }

@@ -1,7 +1,9 @@
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
 using SnapFind.Core.Search;
+using SnapFind.Core.Settings;
 using SnapFind.Engine;
+using SnapFind.Plugins.Apps;
 using SnapFind.Plugins.Calc;
 using SnapFind.Plugins.SystemCommands;
 using SnapFind.PluginSdk;
@@ -13,6 +15,93 @@ namespace SnapFind.Core.Tests;
 
 public sealed class SearchOrchestratorTests
 {
+    [Fact]
+    public async Task FilterSwitches_KeepDisabledPrefixesLiteralAndOtherFiltersWorking()
+    {
+        var settings = new AppSettings { EnableFolderFilter = false };
+        await using var history = new FrecencyStore(":memory:");
+        await using var extension = new RankedPlugin(triggered: false);
+        var search = new SearchOrchestrator(history, null, [], [extension], settingsProvider: () => settings);
+
+        async Task Check(string raw, SearchFilter expected)
+        {
+            SearchOrchestrator.ParseFilterPrefix(raw, out string query, out SearchFilter filter, settings);
+            Assert.Equal(expected, filter);
+            Assert.Equal(expected == SearchFilter.All ? raw : "docs", query);
+            var batches = new List<SearchBatchResult>();
+            await search.SearchProgressiveAsync(raw, batches.Add, CancellationToken.None);
+            // A literal query can reach global plugins. An active file filter excludes them.
+            Assert.Equal(expected == SearchFilter.All, batches[^1].Items.Any());
+        }
+
+        await Check("F: docs", SearchFilter.All);
+        await Check("folder:docs", SearchFilter.All);
+        await Check("file: docs", SearchFilter.File);
+        settings = settings with { EnableFolderFilter = true, EnableFileFilter = false };
+        await Check("f:docs", SearchFilter.Folder);
+        await Check("FOLDER: docs", SearchFilter.Folder);
+        await Check("FILE: docs", SearchFilter.All);
+    }
+
+    [Fact]
+    public async Task CalculatorAndCommands_WhenDisabled_FallBackToOrdinarySearch()
+    {
+        var settings = new AppSettings();
+        await using var history = new FrecencyStore(":memory:");
+        await using var apps = new AppsPlugin { IsCommandQuery = q => SearchOrchestrator.IsCommandQuery(q, settings) };
+        apps.SetAppsForTesting([("=1+2", @"C:\Apps\=1+2.lnk")]);
+        await using var calc = new CalcPlugin();
+        await using var commands = new SystemCommandsPlugin(settingsProvider: () => settings);
+        await using var extension = new RankedPlugin(triggered: false);
+        var search = new SearchOrchestrator(history, null, [apps, calc, commands], [extension], settingsProvider: () => settings);
+
+        async Task<IReadOnlyList<UnifiedSearchItem>> Find(string raw)
+        {
+            var batches = new List<SearchBatchResult>();
+            await search.SearchProgressiveAsync(raw, batches.Add, CancellationToken.None);
+            return batches[^1].Items;
+        }
+
+        Assert.Equal("calc:3", Assert.Single(await Find(" =1+2 ")).ItemKey);
+        settings = settings with { EnableCalculator = false };
+        var ordinary = await Find(" =1+2 ");
+        Assert.Contains(ordinary, item => item.SourceKind == "app");
+        Assert.DoesNotContain(ordinary, item => item.SourceKind == "calc");
+        Assert.Equal("sys:settings", Assert.Single(await Find(">settings")).ItemKey);
+        Assert.Contains(await Find("calc"), item => item.ItemKey == "sys:tool:calc");
+
+        settings = settings with { EnableCalculator = true, EnableCommands = false };
+        Assert.Equal("calc:3", Assert.Single(await Find("=1+2")).ItemKey);
+        Assert.All(await Find(">settings"), item => Assert.Equal("test.ranked", item.PluginId));
+        Assert.Contains(await Find(">cmd"), item => item.PluginId == "test.ranked");
+        Assert.DoesNotContain(await Find(">cmd"), item => item.SourceKind == "system");
+        Assert.Contains(await Find("cmd"), item => item.ItemKey == "sys:tool:cmd");
+        Assert.Contains(await Find("opt"), item => item.ItemKey == "sys:settings");
+    }
+
+    [Fact]
+    public async Task DisabledFeatures_ExcludeOldHistoryBeforeApplyingRecentLimit()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("SnapFind_DisabledFeatures_");
+        try
+        {
+            await using var history = new FrecencyStore(Path.Combine(dir.FullName, "history.db"));
+            await history.RecordLaunchAsync(@"C:\Work\notes.txt", "notes.txt", "", false);
+            await history.RecordLaunchAsync("sys:diag", ">diag", "", false, "system");
+            await history.RecordLaunchAsync("sys:tool:cmd", "cmd", "", false, "system");
+            await history.RecordLaunchAsync("calc:3", "=1+2", "", false, "calc");
+            var settings = new AppSettings { EnableCommands = false, EnableCommonTools = false, EnableCalculator = false };
+            var search = new SearchOrchestrator(history, null, [], settingsProvider: () => settings) { EmptyQueryRecentLimit = 1 };
+            var batches = new List<SearchBatchResult>();
+            await search.SearchProgressiveAsync("", batches.Add, CancellationToken.None);
+            Assert.Equal(@"C:\Work\notes.txt", Assert.Single(batches[^1].Items).ItemKey);
+            Assert.False(search.IsResultEnabled("sys:diag", ">diag"));
+            Assert.False(search.IsResultEnabled("sys:tool:cmd", "cmd"));
+            Assert.False(search.IsResultEnabled("calc:3", "=1+2"));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
     private sealed class RankedPlugin(bool triggered) : ISnapFindPlugin
     {
         public PluginMetadata Metadata { get; } = new("test.ranked", "排序测试", new Version(1, 0), triggered ? ["items"] : []);

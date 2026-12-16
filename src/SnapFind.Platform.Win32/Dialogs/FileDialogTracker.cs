@@ -35,8 +35,8 @@ public sealed class FileDialogTracker : IDisposable
     private const uint WmReevaluate = (uint)Win32Native.WmApp + 0x51;
 
     // File-name box of a classic Explorer-style GetOpenFileName dialog (cmb13 / edt1).
-    private const int FileNameComboId = 1148;
-    private const int FileNameEditId = 1152;
+    internal const int FileNameComboId = 1148;
+    internal const int FileNameEditId = 1152;
 
     private static readonly uint[] GlobalEvents =
     [
@@ -492,6 +492,7 @@ public sealed class FileDialogTracker : IDisposable
 
     public static FileDialogKind ClassifyDialogKind(string? windowTitle, string? okButtonText)
     {
+        okButtonText = okButtonText?.Replace("&", string.Empty, StringComparison.Ordinal);
         if (ContainsAny(okButtonText, "保存", "另存为", "Save", "Export", "导出"))
         {
             return FileDialogKind.SaveFile;
@@ -513,6 +514,21 @@ public sealed class FileDialogTracker : IDisposable
         }
 
         return FileDialogKind.OpenFile;
+    }
+
+    // Classification falls back to OpenFile for unknown dialogs. That is sufficient for
+    // navigation, but submitting a filename requires positive identification at click time.
+    internal static bool CanConfirmSelection(FileDialogKind kind, string? title, string? okButtonText)
+    {
+        if (string.IsNullOrWhiteSpace(okButtonText) || kind == FileDialogKind.SaveFile ||
+            ClassifyDialogKind(title, okButtonText) != kind)
+        {
+            return false;
+        }
+
+        return kind == FileDialogKind.PickFolder ||
+               ContainsAny(okButtonText.Replace("&", string.Empty, StringComparison.Ordinal),
+                   "打开", "上传", "导入", "选择文件", "Open", "Upload", "Import", "Select File", "Choose File");
     }
 
     private static bool ContainsAny(string? source, params string[] needles)

@@ -4,7 +4,8 @@
         xmlns:views="clr-namespace:SnapFind.App.Views"
         xmlns:behaviors="clr-namespace:SnapFind.App.Behaviors"
         xmlns:motion="clr-namespace:SnapFind.App.Motion"
-        Title="SnapFind 快速切换目录"
+        Title="SnapFind 快速切换"
+        PreviewKeyDown="OnSidebarPreviewKeyDown"
         Width="320"
         Height="420"
         WindowStyle="None"
@@ -127,8 +128,7 @@
                                          SelectionBrush="{DynamicResource SfSelectionBrush}"
                                          FontSize="13.5"
                                          VerticalContentAlignment="Center"
-                                         PreviewMouseLeftButtonDown="OnSearchBoxMouseDown"
-                                         PreviewKeyDown="OnSearchBoxPreviewKeyDown" />
+                                         PreviewMouseLeftButtonDown="OnSearchBoxMouseDown" />
                             </Grid>
 
                             <!-- Dialog Mode Pill (same capsule as the launcher latency pill) -->
@@ -272,6 +272,9 @@
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding DataContext.ShowResultType, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding Badge}" Value="">
                                                             <Setter Property="Visibility" Value="Collapsed" />
                                                         </DataTrigger>

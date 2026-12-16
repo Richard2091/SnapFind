@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.Sqlite;
+using SnapFind.Protocol;
 
 namespace SnapFind.Core.Frecency;
 
@@ -222,6 +223,10 @@ public sealed class FrecencyStore : IAsyncDisposable
             else if (entry.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
             {
                 baseMatch = 350;
+            }
+            else if (FuzzyMatch.IsMatch(entry.Title, q))
+            {
+                baseMatch = 250;
             }
             else if (entry.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase))
             {

@@ -19,10 +19,17 @@ public sealed record AppSettings
     public string HotKeyPreset { get; init; } = "Alt+Space";
     public bool EnableDoubleCtrlHotKey { get; init; } = true;
     public bool EnableQuickSwitch { get; init; } = true;
+    public bool ShowQuickSwitchType { get; init; } = true;
     public bool EnableExplorerDirectTyping { get; init; } = true;
     public bool EnableBlankSpaceDoubleClick { get; init; } = true;
     public bool LaunchAtStartup { get; init; }
     public bool EnableAnimations { get; init; } = true;
+    public bool ShowResultType { get; init; } = true;
+    public bool EnableFolderFilter { get; init; } = true;
+    public bool EnableFileFilter { get; init; } = true;
+    public bool EnableCalculator { get; init; } = true;
+    public bool EnableCommands { get; init; } = true;
+    public bool EnableCommonTools { get; init; } = true;
     public IReadOnlyList<string> DisabledCommonTools { get; init; } = [];
     public IReadOnlyList<string> FavoriteFolders { get; init; } = [];
 

@@ -352,12 +352,22 @@
                                                             </Ellipse.Style>
                                                         </Ellipse>
                                                     </Grid>
-                                                    <Border Grid.Column="1" Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                                                    <Border Grid.Column="1"
                                                             ToolTip="{Binding BadgeText}" MaxWidth="76"
                                                             views:ResultBadge.Kind="{Binding BadgeKind}"
                                                             BorderThickness="1" CornerRadius="4"
                                                             Padding="5,0.5" Margin="8,0,0,0"
                                                             VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Visibility" Value="{Binding HasBadge, Converter={StaticResource BoolToVis}}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding DataContext.ShowResultType, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
                                                         <TextBlock Text="{Binding BadgeText}" TextTrimming="CharacterEllipsis"
                                                                    TextAlignment="Center" FontSize="10" />
                                                     </Border>
