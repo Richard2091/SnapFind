@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace SnapFind.PluginSdk;
 
 public sealed record PluginMetadata(

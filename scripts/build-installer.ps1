@@ -7,18 +7,65 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $artifacts = Join-Path $repoRoot 'artifacts'
 $stage = Join-Path $artifacts ("staging-" + [guid]::NewGuid().ToString('N'))
 $lock = $null
+$projectNotices = @('LICENSE', 'LICENSING.md', 'TRADEMARK.md', 'THIRD-PARTY-NOTICES.md', 'docs/LICENSE')
 
 function Get-BuildInputHash {
     # Include uncommitted and new sources. A commit ID alone cannot identify a local build.
     $files = Get-ChildItem -LiteralPath 'src','tests','samples','installer' -File -Recurse -Force |
         Where-Object { $_.FullName -notmatch '[\\/](bin|obj|TestResults|__pycache__)[\\/]' }
     $files += Get-Item -LiteralPath 'SnapFind.sln','Directory.Build.props',$PSCommandPath
+    $files += Get-Item -LiteralPath $projectNotices
     $lines = foreach ($file in ($files | Sort-Object FullName)) {
         $name = [IO.Path]::GetRelativePath($repoRoot, $file.FullName).Replace('\','/')
         "$name $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)"
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join [char]10))
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
+function Copy-PublishNotices {
+    param([string]$Directory, [string]$Project)
+
+    $notices = Join-Path $Directory 'licenses'
+    $files = $projectNotices + @('src/SnapFind.PluginSdk/LICENSE', 'installer/InnoSetup-LICENSE.txt')
+    foreach ($file in $files) {
+        $dest = Join-Path $notices $file
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
+        Copy-Item -LiteralPath $file -Destination $dest
+    }
+    $source = 'https://github.com/Richard2091/SnapFind'
+    if ($revision) { $source += "/tree/$revision" }
+    @(
+        "SnapFind $productVersion"
+        "上游源码及许可说明见 $source"
+        '如分发版本包含此处未收录的更改，请向分发者获取对应源码。'
+    ) | Set-Content -LiteralPath "$notices/SOURCE.txt" -Encoding utf8
+
+    # 按实际发布版本从还原目录复制许可，不依赖构建机上安装的其他版本。
+    $deps = Get-Content -LiteralPath "$Directory/$Project.deps.json" -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+    $assets = Get-Content -LiteralPath "$output/obj/$Project/project.assets.json" -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+    $packageFiles = @{
+        'Microsoft.NETCore.App.Runtime.win-x64' = @('LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT')
+        'Microsoft.WindowsDesktop.App.Runtime.win-x64' = @('LICENSE')
+        'WPF-UI' = @('LICENSE.md', 'ThirdPartyNotices.txt')
+        'WPF-UI.Abstractions' = @('LICENSE.md', 'ThirdPartyNotices.txt')
+    }
+    foreach ($library in $deps.libraries.Keys) {
+        $id, $ver = ($library -replace '^runtimepack\.', '') -split '/', 2
+        if (!$packageFiles.ContainsKey($id)) { continue }
+        $path = "$($id.ToLowerInvariant())/$ver"
+        $folder = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $path } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
+        if (!$folder) { throw "未找到许可来源 $library" }
+        $target = Join-Path $notices "$id-$ver"
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+        foreach ($file in $packageFiles[$id]) {
+            Copy-Item -LiteralPath (Join-Path $folder $file) -Destination $target
+        }
+    }
+    if ($Project -eq 'SnapFind.App') {
+        Copy-Item -LiteralPath 'installer/licenses/Microsoft.Data.Sqlite.txt','installer/licenses/SQLitePCLRaw.txt' -Destination $notices
+    }
 }
 
 function Invoke-DotnetBuildStep {
@@ -75,6 +122,8 @@ try {
     $runtime = @('-r','win-x64','--self-contained','true','-p:PublishReadyToRun=true','-p:DebugType=none','-p:DebugSymbols=false')
     Invoke-DotnetBuildStep publish src\SnapFind.App\SnapFind.App.csproj @common @runtime -o $app
     Invoke-DotnetBuildStep publish src\SnapFind.Service\SnapFind.Service.csproj @common @runtime -o $service
+    Copy-PublishNotices -Directory $service -Project 'SnapFind.Service'
+    Copy-PublishNotices -Directory $app -Project 'SnapFind.App'
     foreach ($file in (Get-ChildItem -LiteralPath $service -File -Recurse)) {
         $dest = Join-Path $app ([IO.Path]::GetRelativePath($service,$file.FullName))
         if (!(Test-Path -LiteralPath $dest)) {

@@ -78,7 +78,10 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
       { text: '首页', link: '/' },
       { text: '文档', link: '/guide/getting-started', activeMatch: '^/guide/' },
       { text: '更新日志', link: '/changelog' },
-      ...(repoUrl ? [{ text: '源码仓库', link: repoUrl }] : [])
+      ...(repoUrl ? [
+        { text: '许可说明', link: `${repoUrl}/blob/main/LICENSING.md` },
+        { text: '源码仓库', link: repoUrl }
+      ] : [])
     ],
 
     sidebar: {
@@ -107,7 +110,7 @@ export default defineConfigWithTheme<SnapFindThemeConfig>({
     footer: {
       //   让分隔点跟随前文，窄屏换行时不会出现在行首
       message: '免费的 Windows 文件搜索与应用启动器 · 文档由 VitePress 驱动',
-      copyright: `Copyright © ${new Date().getFullYear()} SnapFind`
+      copyright: `Copyright © ${new Date().getFullYear()} SnapFind · <a href="${base}third-party-notices.txt">第三方声明</a>`
     },
 
     outline: { level: [2, 3], label: '本页目录' },

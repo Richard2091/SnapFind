@@ -1,6 +1,6 @@
 # SnapFind
 
-[项目官网](https://richard2091.github.io/SnapFind/) · [快速开始](https://richard2091.github.io/SnapFind/guide/getting-started) · [构建与打包](#构建与打包)
+[项目官网](https://richard2091.github.io/SnapFind/) · [快速开始](https://richard2091.github.io/SnapFind/guide/getting-started) · [构建与打包](#构建与打包) · [许可说明](LICENSING.md)
 
 SnapFind 是面向 Windows 10、Windows 11 的文件搜索与应用启动器。当前源码版本为 **0.9.1**，安装包目标为 **64 位 Windows（x64）**。版本号由 [Directory.Build.props](Directory.Build.props) 统一管理。
 
@@ -42,6 +42,12 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1
 ```
 
 成功后可在 `artifacts\installer\` 找到安装包及同名的 `.exe.json` 校验清单。主程序和索引进程合并在 `artifacts\publish\win-x64\`，服务单独发布在 `artifacts\publish\service-win-x64\`。脚本仅生成本地产物。打包、来源核验及便携模式说明见[本地发布与验证](docs/release.md)。
+
+## 许可与署名
+
+主程序、内置插件和项目原创示例代码采用 [MPL-2.0](LICENSE)。插件开发工具包 `SnapFind.PluginSdk` 单独采用 [MIT](src/SnapFind.PluginSdk/LICENSE)。本说明、设计文档、使用指南和更新日志中的原创文字采用 [CC BY 4.0](docs/LICENSE)。
+
+各项许可的适用范围见[许可说明](LICENSING.md)。项目名称与图标受[品牌使用规则](TRADEMARK.md)单独保护。第三方材料和来源待核实的拼音表另见[第三方声明](THIRD-PARTY-NOTICES.md)。
 
 ## 设计规格与历史规划
 

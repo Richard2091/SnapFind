@@ -17,6 +17,10 @@ description: 用清单为普通文件添加自定义类型标签，向常用工�
 | **脚本插件** | 网页搜索、小工具、调用 API，几分钟就能写完 | 输入**触发词 + 空格** | 任何能读写标准输入输出的语言：Python、PowerShell、Node.js… |
 | **DLL 插件** | 需要常驻内存、复杂交互或高性能的扩展 | 触发词，或参与全局搜索 | C#（.NET 10），引用 `SnapFind.PluginSdk` |
 
+## 插件开发许可
+
+插件开发工具包 `SnapFind.PluginSdk` 采用 MIT 许可，全文见仓库中的 `src/SnapFind.PluginSdk/LICENSE`。如需复制或修改内置插件（`src/Plugins`）或示例插件（`samples/plugins`）中的项目原创代码，请遵循 MPL-2.0。各项许可的适用范围见仓库根目录的 `LICENSING.md`。
+
 ## 插件目录
 
 每个插件占用一个独立子目录。建议用插件标识作为目录名。
