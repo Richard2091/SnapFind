@@ -621,6 +621,11 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         {
             CloseActionMenu();
             StopRunningMonitor();
+            if (SearchOrchestrator.IsDrivePath(query))
+            {
+                Results.Clear();
+                SelectedItem = null;
+            }
         }
         CancellationTokenSource? prev = Interlocked.Exchange(ref _searchCts, new CancellationTokenSource());
         prev?.Cancel();

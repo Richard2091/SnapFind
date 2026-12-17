@@ -39,6 +39,12 @@ public sealed class PinyinPool
     public int Count => _entries.Count;
     public long AllocatedBytes => _arena.AllocatedBytes + (long)_entries.Capacity * 24;
 
+    private static void AppendBoundary(Span<byte> buffer, ref int length)
+    {
+        if (length < buffer.Length && (length == 0 || buffer[length - 1] != 0))
+            buffer[length++] = 0;
+    }
+
     public int TryBuildAndAdd(ReadOnlySpan<byte> utf8Name)
     {
         if (!ContainsCjk(utf8Name))
@@ -97,21 +103,16 @@ public sealed class PinyinPool
                     altInitBuf[altInitLen++] = altSyl[0];
                 }
             }
-            else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+            else
             {
-                byte lower = (byte)(c >= 'A' && c <= 'Z' ? c | 0x20 : c);
-                if (fullLen + 1 <= fullBuf.Length)
-                {
-                    fullBuf[fullLen++] = lower;
-                }
-
-                if (altFullLen + 1 <= altFullBuf.Length)
-                {
-                    altFullBuf[altFullLen++] = lower;
-                }
+                // Keep one separator between Chinese runs. Latin words are matched
+                // against the original filename and must not join pinyin syllables.
+                AppendBoundary(fullBuf, ref fullLen);
+                AppendBoundary(initBuf, ref initLen);
+                AppendBoundary(altFullBuf, ref altFullLen);
+                AppendBoundary(altInitBuf, ref altInitLen);
             }
         }
-
         if (fullLen == 0)
         {
             return -1;

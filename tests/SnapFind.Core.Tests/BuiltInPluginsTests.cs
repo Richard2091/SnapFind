@@ -10,8 +10,8 @@ public sealed class BuiltInPluginsTests
 {
     [Theory]
     [InlineData("gpt")]
-    [InlineData("htp")]
-    [InlineData("Cgt")]
+    [InlineData("ht p")]
+    [InlineData("C gt")]
     [InlineData("a")]
     public async Task PackagedApplications_MatchFragmentsAndKeepShellLaunchKey(string query)
     {
@@ -24,6 +24,39 @@ public sealed class BuiltInPluginsTests
         Assert.Equal(key, result.ItemKey);
         Assert.Equal("app", result.IconKey);
         Assert.Equal("Windows 应用", result.Subtitle);
+    }
+
+    [Theory]
+    [InlineData("ChatGPT", "htp", false)]
+    [InlineData("ChatGPT", "Cgt", false)]
+    [InlineData("ChatGPT", "atGP", true)]
+    [InlineData("Visual Studio Code", "vsc", false)]
+    [InlineData("Visual Studio Code", "vsl std cd", true)]
+    [InlineData("boss-station", "bsstn", false)]
+    [InlineData("boss-station", "bss stn", true)]
+    [InlineData("微信WorkBuddy", "wxwork", false)]
+    [InlineData("微信WorkBuddy", "wx wrk bd", true)]
+    [InlineData("微信-测试版", "wxcs", false)]
+    [InlineData("微信-测试版", "wx cs", true)]
+    public async Task AppAbbreviations_RespectWordBoundaries(string name, string query, bool expected)
+    {
+        await using var apps = new AppsPlugin();
+        apps.SetAppsForTesting([(name, @"C:\Start Menu\demo.lnk")]);
+        var hits = await apps.QueryAsync(new SearchQuery(query, query));
+        Assert.Equal(expected, hits.Count == 1);
+    }
+
+    [Theory]
+    [InlineData(">dg", "sys:diag")]
+    [InlineData(">复 报", "sys:diag")]
+    [InlineData("脚终 管理", "sys:tool:psha")]
+    [InlineData("脚终管理", null)]
+    public async Task CommandsAndTools_RespectWordBoundaries(string query, string? expected)
+    {
+        await using var sys = new SystemCommandsPlugin();
+        var hits = await sys.QueryAsync(new SearchQuery(query, query));
+        if (expected is null) Assert.Empty(hits);
+        else Assert.Equal(expected, Assert.Single(hits).ItemKey);
     }
 
     [Theory]

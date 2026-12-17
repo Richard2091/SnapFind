@@ -12,10 +12,33 @@ public sealed class AppsPlugin : ISnapFindPlugin
     private const double PinyinPrefixScore = 800;
     private const double PinyinContainsScore = 480;
 
-    private readonly record struct AppEntry(string Name, string FullPath, string Acronym, PinyinNameMatcher? Pinyin)
+    private readonly record struct AppEntry(string Name, string FullPath, (int Start, PinyinNameMatcher Matcher)[] PinyinWords)
     {
-        public static AppEntry Create(string name, string fullPath) =>
-            new(name, fullPath, BuildAcronym(name), PinyinNameMatcher.TryCreate(name));
+        public static AppEntry Create(string name, string fullPath)
+        {
+            // Keep pinyin search within the same word boundaries as literal abbreviations.
+            List<(int, PinyinNameMatcher)> words = [];
+            int start = 0;
+            for (int i = 1; i <= name.Length; i++)
+            {
+                if (i < name.Length && !FuzzyMatch.IsWordStart(name, i)) continue;
+                if (name[start] > 127 && PinyinNameMatcher.TryCreate(name[start..i]) is { } matcher)
+                    words.Add((start, matcher));
+                start = i;
+            }
+            return new(name, fullPath, [.. words]);
+        }
+
+        public double ScorePinyin(string term)
+        {
+            foreach (var (start, matcher) in PinyinWords)
+            {
+                var kind = matcher.Match(term);
+                if (kind != PinyinMatchKind.None)
+                    return start == 0 && kind == PinyinMatchKind.Prefix ? PinyinPrefixScore : PinyinContainsScore;
+            }
+            return 0;
+        }
     }
 
     private volatile IReadOnlyList<AppEntry> _apps = [];
@@ -153,6 +176,7 @@ public sealed class AppsPlugin : ISnapFindPlugin
         }
 
         IReadOnlyList<AppEntry> snapshot = _apps;
+        string[] terms = q.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         List<SearchResultItem> hits = [];
 
         foreach (AppEntry app in snapshot)
@@ -166,10 +190,6 @@ public sealed class AppsPlugin : ISnapFindPlugin
             {
                 score = 860;
             }
-            else if (app.Acronym.Length >= 2 && app.Acronym.StartsWith(q, StringComparison.OrdinalIgnoreCase))
-            {
-                score = 720;
-            }
             else if (app.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
             {
                 score = 520;
@@ -180,14 +200,19 @@ public sealed class AppsPlugin : ISnapFindPlugin
             }
 
             // Pinyin: "weixin" / "wx" / "wxin" -> 微信.
-            if (score < PinyinPrefixScore && app.Pinyin is { } pinyin)
+            if (score < PinyinPrefixScore && app.PinyinWords.Length != 0)
             {
-                score = pinyin.Match(q) switch
+                if (terms.Length == 1) score = Math.Max(score, app.ScorePinyin(q));
+                else if (score == 0)
                 {
-                    PinyinMatchKind.Prefix => PinyinPrefixScore,
-                    PinyinMatchKind.Contains => Math.Max(score, PinyinContainsScore),
-                    _ => score,
-                };
+                    score = 350;
+                    foreach (string term in terms)
+                    {
+                        if (FuzzyMatch.IsMatch(app.Name, term) || app.ScorePinyin(term) > 0) continue;
+                        score = 0;
+                        break;
+                    }
+                }
             }
 
             if (score > 0)
@@ -221,23 +246,4 @@ public sealed class AppsPlugin : ISnapFindPlugin
     /// <summary>Test seam: replaces Start Menu discovery with an explicit (name, path) list.</summary>
     internal void SetAppsForTesting(IEnumerable<(string Name, string FullPath)> apps) =>
         _apps = [.. apps.Select(static a => AppEntry.Create(a.Name, a.FullPath))];
-
-    private static string BuildAcronym(string name)
-    {
-        Span<char> buf = stackalloc char[Math.Min(16, name.Length)];
-        int len = 0;
-        for (int i = 0; i < name.Length && len < buf.Length; i++)
-        {
-            char c = name[i];
-            if (i == 0 || char.IsUpper(c) || name[i - 1] is ' ' or '-' or '_')
-            {
-                if (char.IsLetterOrDigit(c))
-                {
-                    buf[len++] = char.ToLowerInvariant(c);
-                }
-            }
-        }
-
-        return new string(buf[..len]);
-    }
 }

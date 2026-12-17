@@ -557,6 +557,8 @@ public sealed class VolumeIndex : IDisposable
     {
         long start = Stopwatch.GetTimestamp();
         int cap = Math.Clamp(maxResults, 1, 500);
+        if (query.Drive is not null && !query.Drive.Equals(DriveLetter, StringComparison.OrdinalIgnoreCase))
+            return new SearchResponse([], 0, 0);
 
         _rwLock.EnterReadLock();
         try
@@ -636,7 +638,9 @@ public sealed class VolumeIndex : IDisposable
                 ref readonly FileNode node = ref finalBacking[hit.Slot];
                 string name = Encoding.UTF8.GetString(arena.GetSpan(node.NameOffset, node.NameLength));
                 string parentPath = BuildParentPath(finalBacking, node.ParentSlot, arena);
-                int[][] ranges = Utf8Matcher.ComputeUtf16MatchRanges(name, query.KeywordStrings);
+                int[][] ranges = query.MatchLeaf
+                    ? FuzzyMatch.Find(name, query.PathSegments[^1])
+                    : Utf8Matcher.ComputeUtf16MatchRanges(name, query.KeywordStrings);
 
                 results.Add(new SearchResultDto(
                     name,
@@ -720,16 +724,17 @@ public sealed class VolumeIndex : IDisposable
                 continue;
             }
 
+            int leafScore = 0;
             if (query.PathSegmentsUtf8.Length > 0 &&
-                !Utf8Matcher.MatchesPathSegments(query.PathSegmentsUtf8, backing, i, arena))
+                !Utf8Matcher.MatchesPathSegments(query, backing, i, arena, pinyin, out leafScore))
             {
                 continue;
             }
 
             ReadOnlySpan<byte> nameUtf8 = arena.GetSpan(node.NameOffset, node.NameLength);
-            if (Utf8Matcher.TryScore(nameUtf8, in node, pinyin, query, isFilterAll, out int score))
+            if (Utf8Matcher.TryScore(nameUtf8, in node, backing, arena, pinyin, query, isFilterAll, out int score))
             {
-                score -= ComputeDepthFast(backing, i) * 5;
+                score += leafScore - ComputeDepthFast(backing, i) * 5;
                 localMatches++;
                 heap.Push(score, i);
             }

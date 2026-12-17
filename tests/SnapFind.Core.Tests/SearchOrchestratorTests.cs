@@ -102,6 +102,49 @@ public sealed class SearchOrchestratorTests
         finally { dir.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task CopiedPaths_ResolveWithoutIndexOrHistory()
+    {
+        await using var history = new FrecencyStore(":memory:");
+        var search = new SearchOrchestrator(history, null, []);
+        string folder = Directory.CreateTempSubdirectory("老板 工作台-").FullName;
+        string file = Path.Combine(folder, "老板工作台-WorkBuddy安装包.zip");
+        try
+        {
+            File.WriteAllText(file, "");
+            foreach (string path in new[] { folder, file, Path.GetPathRoot(folder)! })
+            {
+                foreach (string query in new[] { path, $" \"{path}\" ", path.Replace('\\', '/') })
+                {
+                    var batches = new List<SearchBatchResult>();
+                    await search.SearchProgressiveAsync(query, batches.Add, CancellationToken.None);
+                    await search.SearchFileSystemProgressiveAsync(query, SearchFilter.All, batches.Add, CancellationToken.None);
+                    Assert.Equal(2, batches.Count);
+                    Assert.All(batches, batch =>
+                    {
+                        Assert.True(batch.IsFinal);
+                        var item = Assert.Single(batch.Items);
+                        Assert.Equal(path, item.ItemKey);
+                        Assert.Equal(path != file, item.IsDir);
+                    });
+                }
+            }
+            var results = new List<SearchBatchResult>();
+            await search.SearchFileSystemProgressiveAsync(file, SearchFilter.Folder, results.Add, CancellationToken.None);
+            Assert.Equal(folder, Assert.Single(Assert.Single(results).Items).ItemKey);
+            Assert.Equal(folder, (await SearchOrchestrator.ResolvePathAsync(folder + "\\", CancellationToken.None))?.ItemKey);
+            Assert.Null(await SearchOrchestrator.ResolvePathAsync(file + ".missing", CancellationToken.None));
+            SearchOrchestrator.ParseFilterPrefix(@"F:\文件", out string effective, out var filter);
+            Assert.Equal(SearchFilter.All, filter);
+            Assert.Equal(@"F:\文件", effective);
+        }
+        finally
+        {
+            File.Delete(file);
+            Directory.Delete(folder);
+        }
+    }
+
     private sealed class RankedPlugin(bool triggered) : ISnapFindPlugin
     {
         public PluginMetadata Metadata { get; } = new("test.ranked", "排序测试", new Version(1, 0), triggered ? ["items"] : []);

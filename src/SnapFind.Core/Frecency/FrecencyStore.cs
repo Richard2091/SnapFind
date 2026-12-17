@@ -228,7 +228,7 @@ public sealed class FrecencyStore : IAsyncDisposable
             {
                 baseMatch = 250;
             }
-            else if (entry.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase))
+            else if (!IsLocalFileSystemPath(entry.ItemKey) && entry.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase))
             {
                 baseMatch = 220;
             }

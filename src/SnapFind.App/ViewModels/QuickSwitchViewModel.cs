@@ -243,6 +243,8 @@ public sealed class QuickSwitchViewModel : INotifyPropertyChanged
                 ? SearchFilter.All
                 : SearchFilter.Folder;
 
+            if (SearchOrchestrator.IsDrivePath(q)) ApplyFoldersIfChanged([]);
+
             await _orchestrator.SearchFileSystemProgressiveAsync(
                 q,
                 filter,

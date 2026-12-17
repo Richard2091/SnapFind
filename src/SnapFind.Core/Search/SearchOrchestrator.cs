@@ -132,7 +132,8 @@ public sealed class SearchOrchestrator
             return;
         }
 
-        if (settings?.EnableFolderFilter != false && rawTrimmed.StartsWith("f:", StringComparison.OrdinalIgnoreCase))
+        if (settings?.EnableFolderFilter != false && rawTrimmed.StartsWith("f:", StringComparison.OrdinalIgnoreCase) &&
+            !Path.IsPathFullyQualified(rawTrimmed))
         {
             filter = SearchFilter.Folder;
             effectiveQuery = rawTrimmed["f:".Length..].Trim();
@@ -175,6 +176,39 @@ public sealed class SearchOrchestrator
 
         string id = isOpt ? "opt" : itemKey["sys:tool:".Length..];
         return settings.EnableCommonTools && !settings.DisabledCommonTools.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static bool IsDrivePath(string query)
+    {
+        ReadOnlySpan<char> value = query.AsSpan().Trim().Trim('"');
+        return value.Length >= 3 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] is '\\' or '/';
+    }
+
+    public static Task<UnifiedSearchItem?> ResolvePathAsync(string query, CancellationToken cancellationToken)
+    {
+        if (!IsDrivePath(query)) return Task.FromResult<UnifiedSearchItem?>(null);
+        return Task.Run<UnifiedSearchItem?>(() =>
+        {
+            try
+            {
+                string path = Path.GetFullPath(query.Trim().Trim('"'));
+                if (MachineExclusions.IsExcluded(path)) return null;
+                if (Directory.Exists(path)) return PathResult(Path.TrimEndingDirectorySeparator(path), true);
+                if (File.Exists(path)) return PathResult(path, false);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            {
+                // 无效路径继续按普通关键词搜索。
+            }
+            return null;
+        }, cancellationToken);
+    }
+
+    private static UnifiedSearchItem PathResult(string path, bool isDir)
+    {
+        string name = Path.GetFileName(path);
+        return new UnifiedSearchItem(path, name.Length == 0 ? path : name, Path.GetDirectoryName(path) ?? path,
+            isDir, 100, isDir ? "folder" : "file", []);
     }
 
     public async Task SearchProgressiveAsync(
@@ -225,6 +259,12 @@ public sealed class SearchOrchestrator
 
         List<ISnapFindPlugin> globalExtensions = extensions.Where(p => p.Metadata.TriggerKeywords.Count == 0).ToList();
         ParseFilterPrefix(trimmed, out string effectiveQuery, out SearchFilter filter, settings);
+        if (await ResolvePathAsync(effectiveQuery, cancellationToken).ConfigureAwait(false) is { } exact)
+        {
+            bool matches = filter == SearchFilter.All || (filter == SearchFilter.Folder) == exact.IsDir;
+            ShowBatch(new SearchBatchResult(1, matches ? [exact] : [], Stopwatch.GetElapsedTime(start).TotalMilliseconds, true));
+            return;
+        }
         bool hasFilterPrefix = filter != SearchFilter.All;
         bool isCommandPrefix = IsCommandQuery(trimmed, settings);
 
@@ -388,6 +428,16 @@ public sealed class SearchOrchestrator
         ArgumentNullException.ThrowIfNull(onBatch);
         long start = Stopwatch.GetTimestamp();
         string trimmed = rawQuery.Trim();
+        if (await ResolvePathAsync(trimmed, cancellationToken).ConfigureAwait(false) is { } exact)
+        {
+            // 保存和选目录对话框只能跳到文件所在目录。
+            if (filter == SearchFilter.Folder && !exact.IsDir)
+                exact = PathResult(exact.Subtitle, true);
+            if (!cancellationToken.IsCancellationRequested)
+                onBatch(new SearchBatchResult(1, filter == SearchFilter.File && exact.IsDir ? [] : [exact],
+                    Stopwatch.GetElapsedTime(start).TotalMilliseconds, true));
+            return;
+        }
         var merged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
 
         IReadOnlyList<HotMatch> hotHits = _frecency.QueryHot(trimmed, maxResults: 25);

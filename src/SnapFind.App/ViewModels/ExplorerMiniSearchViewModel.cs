@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using SnapFind.Core.Frecency;
 using SnapFind.Core.Ipc;
+using SnapFind.Core.Search;
 using SnapFind.Platform.Win32.Explorer;
 using SnapFind.Protocol;
 
@@ -115,7 +116,16 @@ public sealed class ExplorerMiniSearchViewModel : INotifyPropertyChanged
 
         try
         {
-            if (!string.IsNullOrEmpty(q) &&
+            if (SearchOrchestrator.IsDrivePath(q))
+            {
+                Items.Clear();
+                SelectedItem = null;
+            }
+            if (await SearchOrchestrator.ResolvePathAsync(q, ct).ConfigureAwait(false) is { } exact)
+            {
+                hits.Add(new ExplorerMiniItem(exact.Title, exact.ItemKey, exact.IsDir));
+            }
+            else if (!string.IsNullOrEmpty(q) &&
                 _ipcClient.ConnectionState == IpcConnectionState.Connected &&
                 !string.IsNullOrEmpty(_scopePath))
             {

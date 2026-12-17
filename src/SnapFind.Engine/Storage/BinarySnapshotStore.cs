@@ -9,12 +9,12 @@ public interface ISnapshotStore
 }
 
 /// <summary>
-/// Atomic versioned binary snapshot store (Magic="SFSN", v1) for &lt; 200 ms cold starts + USN delta catch-up.
+/// Atomic versioned binary snapshot store (Magic="SFSN", v2) for &lt; 200 ms cold starts + USN delta catch-up.
 /// </summary>
 public sealed class BinarySnapshotStore : ISnapshotStore
 {
     private const uint Magic = 0x4E534653; // "SFSN"
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2; // Pinyin runs now retain word boundaries.
 
     private readonly string _cacheDirectory;
 

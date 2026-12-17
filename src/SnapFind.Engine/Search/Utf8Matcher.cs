@@ -14,6 +14,8 @@ public static class Utf8Matcher
     public static bool TryScore(
         ReadOnlySpan<byte> nameUtf8,
         in FileNode node,
+        ReadOnlySpan<FileNode> nodes,
+        Utf8NameArena arena,
         PinyinPool pinyinPool,
         ParsedQuery query,
         bool isFilterAll,
@@ -32,25 +34,38 @@ public static class Utf8Matcher
 
         int bestTokenScore = query.KeywordTokensUtf8.Length == 0 ? 500 : 0;
 
-        // 2. Keyword tokens (every keyword token must match either name or pinyin).
+        // Only separate keywords opt into ancestor matching. Require a name
+        // hit before walking parents so a folder never exposes its entire tree.
+        int nameHits = 0;
         for (int i = 0; i < query.KeywordTokensUtf8.Length; i++)
         {
-            byte[] kw = query.KeywordTokensUtf8[i];
-            int tokenScore = IsPureAsciiLower(kw)
-                ? ScoreKeyword(nameUtf8, node.PinyinSlot, pinyinPool, kw)
-                : ScoreUnicode(nameUtf8, query.KeywordStrings[i]);
-            if (tokenScore <= 0)
+            int tokenScore = ScoreToken(nameUtf8, node.PinyinSlot, pinyinPool, query, i);
+            if (tokenScore > 0)
             {
-                return false;
+                nameHits++;
+                bestTokenScore = Math.Max(bestTokenScore, tokenScore);
             }
-
-            if (tokenScore > bestTokenScore)
+        }
+        if (nameHits < query.KeywordTokensUtf8.Length)
+        {
+            if (nameHits == 0 || query.PathSegmentsUtf8.Length != 0) return false;
+            for (int i = 0; i < query.KeywordTokensUtf8.Length; i++)
             {
-                bestTokenScore = tokenScore;
+                if (ScoreToken(nameUtf8, node.PinyinSlot, pinyinPool, query, i) > 0) continue;
+                int parent = node.ParentSlot;
+                int guard = 0;
+                while (parent > 0 && guard++ < 128)
+                {
+                    ref readonly FileNode dir = ref nodes[parent];
+                    var dirName = arena.GetSpan(dir.NameOffset, dir.NameLength);
+                    if (ScoreToken(dirName, dir.PinyinSlot, pinyinPool, query, i) > 0) break;
+                    parent = dir.ParentSlot;
+                }
+                if (parent <= 0 || guard > 128) return false;
             }
         }
 
-        score = bestTokenScore;
+        score = bestTokenScore + Math.Max(0, nameHits - 1) * 1000;
         if (isFilterAll && (node.Flags & EntryFlags.IsDirectory) != 0)
         {
             score += 30;
@@ -59,7 +74,15 @@ public static class Utf8Matcher
         return true;
     }
 
-    private static int ScoreKeyword(ReadOnlySpan<byte> nameUtf8, int pinyinSlot, PinyinPool pinyinPool, ReadOnlySpan<byte> kwLower)
+    private static int ScoreToken(ReadOnlySpan<byte> name, int slot, PinyinPool pool, ParsedQuery query, int i)
+    {
+        byte[] kw = query.KeywordTokensUtf8[i];
+        return IsPureAsciiLower(kw)
+            ? ScoreKeyword(name, slot, pool, kw, query.KeywordStrings[i])
+            : ScoreUnicode(name, query.KeywordStrings[i]);
+    }
+
+    private static int ScoreKeyword(ReadOnlySpan<byte> nameUtf8, int pinyinSlot, PinyinPool pinyinPool, ReadOnlySpan<byte> kwLower, string keyword)
     {
         if (nameUtf8.Length >= kwLower.Length)
         {
@@ -93,7 +116,7 @@ public static class Utf8Matcher
             }
         }
 
-        // Scan once for a substring, word starts and a loose subsequence.
+        // Reject impossible subsequences before decoding a candidate for word boundaries.
         if (kwLower.Length > nameUtf8.Length) return pinyinScore;
 
         byte first = kwLower[0];
@@ -101,21 +124,18 @@ public static class Utf8Matcher
         int start = nameUtf8.IndexOfAny(first, upper);
         if (start < 0 || nameUtf8.Length - start < kwLower.Length) return pinyinScore;
         int next = 0;
-        int boundary = 0;
+
         for (int i = start; i < nameUtf8.Length; i++)
         {
             byte b = nameUtf8[i];
             byte lower = ToLowerAscii(b);
             if (lower == kwLower[0] && StartsWithIgnoreAsciiCase(nameUtf8[i..], kwLower)) return 350;
             if (next < kwLower.Length && lower == kwLower[next]) next++;
-            if (boundary < kwLower.Length && lower == kwLower[boundary] &&
-                (i == 0 || b != lower || nameUtf8[i - 1] is (byte)'_' or (byte)'-' or (byte)'.' or (byte)' '))
-                boundary++;
         }
 
         if (pinyinScore > 0) return pinyinScore;
-        if (boundary == kwLower.Length) return 310;
-        return next == kwLower.Length ? 240 : 0;
+        if (next != kwLower.Length) return 0;
+        return ScoreDecoded(nameUtf8, keyword);
     }
 
     private static int ScorePinyin(PinyinPool pool, int slot, ReadOnlySpan<byte> kwLower)
@@ -139,26 +159,31 @@ public static class Utf8Matcher
     }
 
     public static bool MatchesPathSegments(
-        IReadOnlyList<byte[]> pathSegmentsUtf8,
+        ParsedQuery query,
         ReadOnlySpan<FileNode> nodes,
         int startSlot,
-        Utf8NameArena arena)
+        Utf8NameArena arena,
+        PinyinPool pinyin,
+        out int leafScore)
     {
-        if (pathSegmentsUtf8.Count == 0)
-        {
-            return true;
-        }
-
-        // Match path segments from deepest parent upwards in reverse order.
-        int segIdx = pathSegmentsUtf8.Count - 1;
-        int curSlot = nodes[startSlot].ParentSlot;
+        leafScore = 0;
+        int segIdx = query.PathSegmentsUtf8.Length - 1;
+        // A standalone fragment may end at the result itself or at an ancestor.
+        int curSlot = query.MatchLeaf ? startSlot : nodes[startSlot].ParentSlot;
         int guard = 0;
 
         while (curSlot >= 0 && segIdx >= 0 && guard++ < 128)
         {
             ReadOnlySpan<byte> dirName = arena.GetSpan(nodes[curSlot].NameOffset, nodes[curSlot].NameLength);
-            if (IndexOfIgnoreAsciiCase(dirName, pathSegmentsUtf8[segIdx]) >= 0)
+            byte[] segment = query.PathSegmentsUtf8[segIdx];
+            int match = !query.MatchLeaf
+                ? (IndexOfIgnoreAsciiCase(dirName, segment) >= 0 ? 1 : 0)
+                : IsPureAsciiLower(segment)
+                    ? ScoreKeyword(dirName, -1, pinyin, segment, query.PathSegments[segIdx])
+                    : ScoreUnicode(dirName, query.PathSegments[segIdx]);
+            if (match > 0)
             {
+                if (curSlot == startSlot) leafScore = match;
                 segIdx--;
             }
 
@@ -188,7 +213,12 @@ public static class Utf8Matcher
     private static int ScoreUnicode(ReadOnlySpan<byte> utf8, ReadOnlySpan<char> keyword)
     {
         if (Ascii.IsValid(utf8)) return 0;
-        // A single NTFS component fits in 255 UTF-16 code units. Only decode non-ASCII
+        return ScoreDecoded(utf8, keyword);
+    }
+
+    private static int ScoreDecoded(ReadOnlySpan<byte> utf8, ReadOnlySpan<char> keyword)
+    {
+        // A single NTFS component fits in 255 UTF-16 code units. Only decode potential
         // candidates, and use the same character boundaries as the UI highlighter.
         Span<char> buffer = stackalloc char[256];
         ReadOnlySpan<char> name = utf8.Length <= buffer.Length || Encoding.UTF8.GetCharCount(utf8) <= buffer.Length
@@ -198,7 +228,7 @@ public static class Utf8Matcher
         if (index == 0)
             return name.Length == keyword.Length || name.LastIndexOf('.') == keyword.Length ? 1000 : 700;
         if (index > 0) return 350;
-        return FuzzyMatch.IsMatch(name, keyword) ? 240 : 0;
+        return !keyword.Contains(' ') && FuzzyMatch.IsMatch(name, keyword) ? 240 : 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

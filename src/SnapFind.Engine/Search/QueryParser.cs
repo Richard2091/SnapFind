@@ -9,7 +9,10 @@ public sealed record ParsedQuery(
     byte[][] PathSegmentsUtf8,
     byte[][] ExtTokensUtf8)
 {
-    public bool IsEmpty => KeywordTokensUtf8.Length == 0 && PathSegmentsUtf8.Length == 0 && ExtTokensUtf8.Length == 0;
+    public string[] PathSegments { get; init; } = [];
+    public bool MatchLeaf { get; init; }
+    public string? Drive { get; init; }
+    public bool IsEmpty => KeywordTokensUtf8.Length == 0 && PathSegmentsUtf8.Length == 0 && ExtTokensUtf8.Length == 0 && Drive is null;
 }
 
 public static class QueryParser
@@ -24,7 +27,8 @@ public static class QueryParser
         List<string> rawTokens = Tokenize(rawQuery);
         List<byte[]> keywords = [];
         List<string> keywordStrings = [];
-        List<byte[]> pathSegments = [];
+        List<string> pathSegments = [];
+        string? drive = null;
         List<byte[]> extTokens = [];
 
         foreach (string token in rawTokens)
@@ -36,10 +40,13 @@ public static class QueryParser
 
             if (token.Contains('\\') || token.Contains('/'))
             {
-                string[] segs = token.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+                if (token.Length >= 3 && char.IsAsciiLetter(token[0]) && token[1] == ':' && token[2] is '\\' or '/')
+                    drive = token[..2];
+                string[] segs = (drive != null && token.StartsWith(drive, StringComparison.OrdinalIgnoreCase) ? token[2..] : token)
+                    .Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
                 foreach (string seg in segs)
                 {
-                    pathSegments.Add(Encoding.UTF8.GetBytes(seg.ToLowerInvariant()));
+                    pathSegments.Add(seg.ToLowerInvariant());
                 }
             }
             else if (token.StartsWith('.') && token.Length is >= 2 and <= 8)
@@ -58,8 +65,13 @@ public static class QueryParser
             rawQuery.Trim(),
             [.. keywords],
             [.. keywordStrings],
-            [.. pathSegments],
-            [.. extTokens]);
+            [.. pathSegments.Select(Encoding.UTF8.GetBytes)],
+            [.. extTokens])
+        {
+            Drive = drive,
+            PathSegments = [.. pathSegments],
+            MatchLeaf = pathSegments.Count > 0 && rawTokens.Count == 1 && rawTokens[0][^1] is not ('\\' or '/')
+        };
     }
 
     private static List<string> Tokenize(string input)

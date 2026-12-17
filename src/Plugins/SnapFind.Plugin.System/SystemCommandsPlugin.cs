@@ -2,6 +2,7 @@ using SnapFind.Core.Plugins;
 using SnapFind.Core.Search;
 using SnapFind.Core.Settings;
 using SnapFind.PluginSdk;
+using SnapFind.Protocol;
 
 namespace SnapFind.Plugins.SystemCommands;
 
@@ -45,6 +46,9 @@ public sealed class SystemCommandsPlugin(
             {
                 if (cmd.Id.StartsWith(term, StringComparison.OrdinalIgnoreCase))
                     hits.Add(new("sys:" + cmd.Id, cmd.Name, cmd.Description, 1800, "system"));
+                else if (FuzzyMatch.IsMatch(cmd.Id, term) ||
+                         (cmd.Id != "settings" && FuzzyMatch.IsMatch(cmd.Name, term)))
+                    hits.Add(new("sys:" + cmd.Id, cmd.Name, cmd.Description, 350, "system"));
             }
         }
 
@@ -53,7 +57,7 @@ public sealed class SystemCommandsPlugin(
         foreach (var tool in registry?.Invoke()?.Tools ?? CommonToolRegistry.BuiltIns)
         {
             // The settings command already appears under its original name in the full command list.
-            if (tool.Id == "opt" && term.Length == 0) continue;
+            if (tool.Id == "opt" && hits.Any(static item => item.ItemKey == "sys:settings")) continue;
             int score = term.Length == 0 ? 1500 : CommonToolMatch.Score(tool, term);
             if (score == 0) continue;
 
