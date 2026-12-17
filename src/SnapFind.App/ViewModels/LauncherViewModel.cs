@@ -100,6 +100,24 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         }
     } = true;
 
+    private AdvancedSearchFilter? _advanced;
+    private string? _scopePath;
+    private bool _advancedMode;
+    private bool HasSearch => _advanced is not null || !string.IsNullOrWhiteSpace(QueryText);
+    public string EmptyMessage
+    {
+        get;
+        private set { field = value; OnPropertyChanged(); }
+    } = "选择筛选条件，或输入文件名";
+
+    public void SetFilters(AdvancedSearchFilter? advanced, string? scopePath)
+    {
+        _advancedMode = true;
+        _advanced = advanced;
+        _scopePath = scopePath;
+        TriggerSearch(QueryText);
+    }
+
     public string QueryText
     {
         get => _queryText;
@@ -605,7 +623,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
     public void NotifyExtensionsLoaded(ResultTypeRegistry types)
     {
         ResultTypes = types;
-        if (Results.Count == 0 && string.IsNullOrWhiteSpace(QueryText)) return;
+        if (Results.Count == 0 && !HasSearch) return;
         if (!_launcherVisible)
         {
             _refreshExtensionsOnShow = true;
@@ -621,10 +639,11 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         {
             CloseActionMenu();
             StopRunningMonitor();
-            if (SearchOrchestrator.IsDrivePath(query))
+            if (_advancedMode || SearchOrchestrator.IsDrivePath(query))
             {
                 Results.Clear();
                 SelectedItem = null;
+                OnPropertyChanged(nameof(HasResults));
             }
         }
         CancellationTokenSource? prev = Interlocked.Exchange(ref _searchCts, new CancellationTokenSource());
@@ -632,14 +651,23 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         prev?.Dispose();
 
         CancellationToken ct = _searchCts!.Token;
+        var advanced = _advancedMode ? _advanced ?? new AdvancedSearchFilter() : null;
+        var scopePath = _scopePath;
+        if (_advancedMode)
+        {
+            LatencyText = string.Empty;
+            EmptyMessage = HasSearch ? "正在筛选文件…" : "选择筛选条件，或输入文件名";
+            if (!HasSearch) return;
+        }
         _ = Task.Run(async () =>
         {
             try
             {
+                if (advanced is not null) await Task.Delay(140, ct).ConfigureAwait(false);
                 await _orchestrator.SearchProgressiveAsync(
                     query,
                     batch => _ = _dispatcher.InvokeAsync(() => ApplyBatch(batch, preserveUnchanged, ct)),
-                    ct).ConfigureAwait(false);
+                    ct, advanced, scopePath).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -678,9 +706,11 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
     private void ApplyBatch(SearchBatchResult batch, bool preserveUnchanged, CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return;
-        LatencyText = string.IsNullOrWhiteSpace(QueryText)
+        if (_advancedMode)
+            EmptyMessage = batch.ErrorMessage ?? "没有符合条件的文件，试试放宽筛选范围";
+        LatencyText = !HasSearch || batch.ErrorMessage is not null
             ? string.Empty
-            : $"{batch.ElapsedMs:0.0} ms";
+            : _advancedMode ? $"{batch.ElapsedMs:0.0} 毫秒" : $"{batch.ElapsedMs:0.0} ms";
         if (Results.Count > 0 && (batch.BatchNumber > 1 || preserveUnchanged) && HasSameResults(batch.Items))
         {
             // Preserve the exact selection, pending confirmation, preview and pointer targets.
@@ -708,7 +738,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         RestartRunningMonitor();
 
         OnPropertyChanged(nameof(HasResults));
-        SetEmptyState(Results.Count == 0 && !string.IsNullOrWhiteSpace(QueryText));
+        SetEmptyState(Results.Count == 0 && HasSearch);
     }
 
     private void SetEmptyState(bool empty)
@@ -731,7 +761,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
             _emptyStateTimer.Tick += (_, _) =>
             {
                 _emptyStateTimer!.Stop();
-                ShowEmptyState = Results.Count == 0 && !string.IsNullOrWhiteSpace(QueryText);
+                ShowEmptyState = Results.Count == 0 && HasSearch;
             };
         }
 
@@ -800,7 +830,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
             if (state == IpcConnectionState.Connected)
             {
                 _uacDeclined = false;
-                if (!string.IsNullOrWhiteSpace(QueryText))
+                if (HasSearch && (!_advancedMode || _launcherVisible))
                 {
                     TriggerSearch(QueryText);
                 }
@@ -830,7 +860,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         {
             _isIndexing = false;
             UpdateBannerState();
-            if (!string.IsNullOrWhiteSpace(QueryText))
+            if (HasSearch && (!_advancedMode || _launcherVisible))
             {
                 TriggerSearch(QueryText);
             }

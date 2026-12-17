@@ -34,7 +34,10 @@ public sealed record SearchBatchResult(
     int BatchNumber,
     IReadOnlyList<UnifiedSearchItem> Items,
     double ElapsedMs,
-    bool IsFinal);
+    bool IsFinal)
+{
+    public string? ErrorMessage { get; init; }
+}
 
 /// <summary>
 /// 3-batch progressive streaming recall &amp; unified Frecency re-ranking orchestrator.
@@ -43,6 +46,7 @@ public sealed class SearchOrchestrator
 {
     public const int MaxDisplayResults = 50;
     private static readonly TimeSpan IpcHardTimeout = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan AdvancedSearchTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan PluginHardTimeout = TimeSpan.FromMilliseconds(500);
     private const int PluginCircuitBreakThreshold = 3;
     private static readonly TimeSpan PluginCircuitCooldown = TimeSpan.FromSeconds(30);
@@ -214,7 +218,9 @@ public sealed class SearchOrchestrator
     public async Task SearchProgressiveAsync(
         string rawQuery,
         Action<SearchBatchResult> onBatch,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AdvancedSearchFilter? advanced = null,
+        string? scopePath = null)
     {
         ArgumentNullException.ThrowIfNull(onBatch);
         long start = Stopwatch.GetTimestamp();
@@ -228,6 +234,18 @@ public sealed class SearchOrchestrator
             if (cancellationToken.IsCancellationRequested) return;
             int limit = _launcherResultLimit;
             onBatch(batch.Items.Count <= limit ? batch : batch with { Items = batch.Items.Take(limit).ToArray() });
+        }
+
+        // Only the index can verify all file constraints. Never emit unchecked
+        // history, plugins, or a direct path result while filters are active.
+        if (advanced is not null || !string.IsNullOrWhiteSpace(scopePath))
+        {
+            ParseFilterPrefix(trimmed, out string term, out SearchFilter prefix, settings);
+            var request = new SearchRequest(term, scopePath, Filter: SearchFilter.File, Advanced: advanced ?? new());
+            ShowBatch(prefix == SearchFilter.Folder
+                ? new SearchBatchResult(1, [], 0, true) { ErrorMessage = "筛选仅适用于文件，请移除文件夹前缀" }
+                : await SearchAdvancedAsync(request, cancellationToken).ConfigureAwait(false));
+            return;
         }
 
         // ---------------------------------------------------------------------
@@ -343,22 +361,8 @@ public sealed class SearchOrchestrator
 
                 foreach (SearchResultDto dto in resp.Items)
                 {
-                    string fullPath = Path.Combine(dto.ParentPath, dto.Name);
-                    serviceConfirmedKeys.Add(fullPath);
-
-                    double frecencyBoost = _frecency.GetBoost(fullPath);
-                    double exactBonus = string.Equals(Path.GetFileNameWithoutExtension(dto.Name), effectiveQuery, StringComparison.OrdinalIgnoreCase) ? 150 : 0;
-                    double finalScore = dto.BaseScore + frecencyBoost + exactBonus;
-
-                    var candidate = new UnifiedSearchItem(
-                        fullPath,
-                        dto.Name,
-                        dto.ParentPath,
-                        dto.IsDir,
-                        finalScore,
-                        dto.IsDir ? "folder" : "file",
-                        dto.MatchRanges,
-                        IsHiddenOrSystem: dto.IsHiddenOrSystem);
+                    UnifiedSearchItem candidate = IndexItem(dto, effectiveQuery);
+                    serviceConfirmedKeys.Add(candidate.ItemKey);
                     MergeIndexHit(merged, candidate);
                 }
 
@@ -412,6 +416,54 @@ public sealed class SearchOrchestrator
                 ElapsedMs: Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2),
                 IsFinal: true));
         }
+    }
+
+    private async Task<SearchBatchResult> SearchAdvancedAsync(SearchRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long start = Stopwatch.GetTimestamp();
+        SearchBatchResult Finish(IReadOnlyList<UnifiedSearchItem> items, string? error = null) =>
+            new(1, items, Stopwatch.GetElapsedTime(start).TotalMilliseconds, true) { ErrorMessage = error };
+
+        if (_ipcClient is not { ConnectionState: IpcConnectionState.Connected })
+            return Finish([], "未连接索引服务，暂时无法筛选");
+
+        // Reading file sizes and timestamps can exceed the ordinary typing budget.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(AdvancedSearchTimeout);
+        SearchResponse response;
+        try
+        {
+            response = await _ipcClient.SearchAsync(request, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            return Finish([], "筛选超时，请缩小搜索范围后重试");
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Finish([], "索引服务查询失败，请稍后重试");
+        }
+
+        if (!response.AdvancedApplied)
+            return Finish([], "请升级并重启索引服务以使用筛选");
+
+        var merged = new Dictionary<string, UnifiedSearchItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (SearchResultDto dto in response.Items)
+        {
+            if (!dto.IsDir) MergeIndexHit(merged, IndexItem(dto, request.Query));
+        }
+        return Finish(await RankAsync(merged, request.Query, cancellationToken).ConfigureAwait(false));
+    }
+
+    private UnifiedSearchItem IndexItem(SearchResultDto dto, string query)
+    {
+        string path = Path.Combine(dto.ParentPath, dto.Name);
+        double exactBonus = query.Length > 0 && string.Equals(Path.GetFileNameWithoutExtension(dto.Name), query,
+            StringComparison.OrdinalIgnoreCase) ? 150 : 0;
+        return new UnifiedSearchItem(path, dto.Name, dto.ParentPath, dto.IsDir,
+            dto.BaseScore + _frecency.GetBoost(path) + exactBonus, dto.IsDir ? "folder" : "file",
+            dto.MatchRanges, IsHiddenOrSystem: dto.IsHiddenOrSystem);
     }
 
     /// <summary>
@@ -482,21 +534,7 @@ public sealed class SearchOrchestrator
 
             foreach (SearchResultDto dto in resp.Items)
             {
-                string fullPath = Path.Combine(dto.ParentPath, dto.Name);
-                double frecencyBoost = _frecency.GetBoost(fullPath);
-                double exactBonus = string.Equals(Path.GetFileNameWithoutExtension(dto.Name), trimmed, StringComparison.OrdinalIgnoreCase) ? 150 : 0;
-                double finalScore = dto.BaseScore + frecencyBoost + exactBonus;
-
-                var candidate = new UnifiedSearchItem(
-                    fullPath,
-                    dto.Name,
-                    dto.ParentPath,
-                    dto.IsDir,
-                    finalScore,
-                    dto.IsDir ? "folder" : "file",
-                    dto.MatchRanges,
-                    IsHiddenOrSystem: dto.IsHiddenOrSystem);
-                MergeIndexHit(merged, candidate);
+                MergeIndexHit(merged, IndexItem(dto, trimmed));
             }
 
             onBatch(new SearchBatchResult(

@@ -22,6 +22,11 @@ public sealed partial class LauncherViewModel
         _launcherVisible = visible;
         if (!visible)
         {
+            if (_advancedMode)
+            {
+                _searchCts?.Cancel();
+                _refreshExtensionsOnShow = true;
+            }
             CloseActionMenu();
             foreach (var row in Results) row.SetInstances([]);
         }

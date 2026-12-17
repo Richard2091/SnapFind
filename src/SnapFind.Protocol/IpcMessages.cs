@@ -56,7 +56,23 @@ public sealed record SearchRequest(
     string Query,
     string? ScopePath = null,
     int MaxResults = 150,
-    SearchFilter Filter = SearchFilter.All);
+    SearchFilter Filter = SearchFilter.All,
+    AdvancedSearchFilter? Advanced = null)
+{
+    // Server-only profile boundary. A client must never supply or override it.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<string, bool>? ExcludeParent { get; init; }
+}
+
+/// <summary>File-only criteria. UTC time interval is half-open, byte bounds are inclusive.</summary>
+public sealed record AdvancedSearchFilter
+{
+    public string[]? Extensions { get; init; }
+    public long? ModifiedFromUtcTicks { get; init; }
+    public long? ModifiedBeforeUtcTicks { get; init; }
+    public long? MinBytes { get; init; }
+    public long? MaxBytes { get; init; }
+}
 
 /// <summary>
 /// Stage-1 file/directory hit from SnapFind.Service (size and modifiedUtcTicks are lazily enriched on UI Top-50).
@@ -72,7 +88,10 @@ public sealed record SearchResultDto(
 public sealed record SearchResponse(
     IReadOnlyList<SearchResultDto> Items,
     int TotalMatched,
-    double ElapsedMs);
+    double ElapsedMs)
+{
+    public bool AdvancedApplied { get; init; }
+}
 
 public sealed record VolumeStatusDto(
     string DriveLetter,

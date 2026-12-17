@@ -8,6 +8,27 @@ namespace SnapFind.Protocol.Tests;
 public sealed class IpcFrameCodecTests
 {
     [Fact]
+    public void AdvancedSearch_RoundTripsCriteriaButNeverTransfersServerPredicate()
+    {
+        var criteria = new AdvancedSearchFilter
+        {
+            Extensions = [".pdf", ".docx"], MinBytes = 0, MaxBytes = 6_000_000_000,
+            ModifiedFromUtcTicks = 638000000000000000, ModifiedBeforeUtcTicks = 639000000000000000
+        };
+        var request = new SearchRequest("", @"D:\资料", Advanced: criteria) { ExcludeParent = _ => true };
+        var json = SnapFindJsonContext.SerializeToElement(request, SnapFindJsonContext.Default.SearchRequest);
+        Assert.False(json.TryGetProperty("excludeParent", out _));
+        var decoded = SnapFindJsonContext.DeserializePayload(json, SnapFindJsonContext.Default.SearchRequest);
+        Assert.NotNull(decoded);
+        Assert.Null(decoded.ExcludeParent);
+        Assert.Equal(request.ScopePath, decoded.ScopePath);
+        Assert.Equal("", decoded.Query);
+        Assert.NotNull(decoded.Advanced);
+        Assert.Equal(criteria.Extensions, decoded.Advanced.Extensions);
+        Assert.Equal(criteria, decoded.Advanced with { Extensions = criteria.Extensions });
+    }
+
+    [Fact]
     public async Task RoundTrip_ChineseUtf8SearchEnvelope_PreservesAllFields()
     {
         using var stream = new MemoryStream();

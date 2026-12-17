@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using SnapFind.Protocol;
+using SnapFind.Engine.Storage;
 
 namespace SnapFind.Engine;
 
@@ -60,9 +61,19 @@ public sealed class MockIndexEngine : IIndexEngine
                 if (request.Filter == SearchFilter.Folder && !entry.IsDir) continue;
 
                 if (!string.IsNullOrEmpty(request.ScopePath) &&
-                    !entry.ParentPath.StartsWith(request.ScopePath, StringComparison.OrdinalIgnoreCase))
+                    !VolumeIndex.IsUnderScope(entry.ParentPath, request.ScopePath.Replace('/', '\\').TrimEnd('\\')))
                 {
                     continue;
+                }
+
+                if (request.Advanced is { } advanced)
+                {
+                    if (entry.IsDir || request.ExcludeParent?.Invoke(entry.ParentPath) == true) continue;
+                    if (advanced.Extensions is { Length: > 0 } extensions &&
+                        !extensions.Any(ext => ext != null && entry.Name.EndsWith(ext, StringComparison.OrdinalIgnoreCase))) continue;
+                    // Mock records have no disk metadata. Never claim an unverified match.
+                    if (advanced.MinBytes.HasValue || advanced.MaxBytes.HasValue ||
+                        advanced.ModifiedFromUtcTicks.HasValue || advanced.ModifiedBeforeUtcTicks.HasValue) continue;
                 }
 
                 if (string.IsNullOrEmpty(query))

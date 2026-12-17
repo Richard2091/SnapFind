@@ -184,6 +184,10 @@
                                                        Typography.NumeralAlignment="Tabular"
                                                        Foreground="{DynamicResource SfTextSecondaryBrush}" />
                                         </Border>
+                                        <Button x:Name="FilterButton" Style="{StaticResource SfGhostIconButtonStyle}"
+                                                Click="OnOpenAdvancedSearch" ToolTip="高级搜索" AutomationProperties.Name="高级搜索">
+                                            <ui:SymbolIcon Symbol="Filter20" FontSize="16" />
+                                        </Button>
                                         <Button Style="{StaticResource SfGhostIconButtonStyle}"
                                                 Click="OnOpenSettingsClick"
                                                 ToolTip="偏好设置">

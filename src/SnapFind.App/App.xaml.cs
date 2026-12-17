@@ -50,6 +50,7 @@ public partial class App : Application, IDisposable
     private readonly List<string> _pendingStatus = [];
     private LauncherViewModel? _viewModel;
     private MainWindow? _mainWindow;
+    private AdvancedSearchWindow? _advancedSearch;
     private SettingsViewModel? _settingsViewModel;
     private SettingsWindow? _settingsWindow;
 
@@ -237,6 +238,17 @@ public partial class App : Application, IDisposable
 
         _mainWindow = new MainWindow(_viewModel, _themeManager, _currentSettings.HotKeyPreset, _windowLayout);
         _mainWindow.RequestOpenSettings += OpenSettingsWindow;
+        _mainWindow.RequestAdvancedSearch += query =>
+        {
+            if (_advancedSearch is null)
+            {
+                var model = new LauncherViewModel(Dispatcher, orchestrator, _frecency, _metadataEnricher,
+                    _iconCache, _ipcClient, pipeName);
+                _advancedSearch = new AdvancedSearchWindow(model, _themeManager);
+                _advancedSearch.Closed += (_, _) => _advancedSearch = null;
+            }
+            _advancedSearch.ShowSearch(query);
+        };
         _mainWindow.RequestChangeColorMode += mode => UpdateSettings(_currentSettings with { ColorMode = mode });
         _mainWindow.RequestReindexFromTray += () => TriggerReindex();
         _mainWindow.RequestExitFromTray += () => _ = ShutdownGracefullyAsync();
@@ -391,6 +403,7 @@ public partial class App : Application, IDisposable
 
     private async Task ShutdownGracefullyAsync()
     {
+        _advancedSearch?.Close();
         _settingsWindow?.ForceCloseForExit();
         _qsSidebar?.ForceCloseForExit();
         _miniWindow?.ForceCloseForExit();

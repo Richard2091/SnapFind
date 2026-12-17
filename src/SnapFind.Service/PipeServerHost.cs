@@ -375,7 +375,15 @@ public sealed class PipeServerHost : IAsyncDisposable
                         Error: new IpcError(IpcErrorCodes.InvalidPayload, "Missing or invalid search payload."));
                 }
 
+                if (req.Advanced is not null)
+                {
+                    // Metadata reads can take seconds. Keep the pipe reader available for cancellation.
+                    await Task.Yield();
+                    if (!session.ProfileFilter.IsEmpty)
+                        req = req with { ExcludeParent = session.ProfileFilter.IsAtOrUnderBlockedRoot };
+                }
                 SearchResponse result = await SearchWithProfileFilterAsync(req, session.ProfileFilter, ct).ConfigureAwait(false);
+                if (req.Advanced is not null) result = result with { AdvancedApplied = true };
                 return new IpcEnvelope(
                     MessageKind.Response,
                     envelope.CorrelationId,

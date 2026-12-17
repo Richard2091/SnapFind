@@ -308,15 +308,19 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
             return Task.FromResult(new SearchResponse([], 0, 0));
         }
 
+        SearchResponse SearchVolume(VolumeIndex volume) => request.Advanced != null
+            ? volume.SearchAdvanced(parsed, request, cancellationToken)
+            : volume.Search(parsed, maxResults, request.Filter, request.ScopePath, cancellationToken);
+
         if (activeIndexes.Count == 1)
         {
-            return Task.FromResult(activeIndexes[0].Search(parsed, maxResults, request.Filter, request.ScopePath, cancellationToken));
+            return Task.FromResult(SearchVolume(activeIndexes[0]));
         }
 
         var perVolumeResults = new SearchResponse[activeIndexes.Count];
         Parallel.For(0, activeIndexes.Count, new ParallelOptions { CancellationToken = cancellationToken }, i =>
         {
-            perVolumeResults[i] = activeIndexes[i].Search(parsed, maxResults, request.Filter, request.ScopePath, cancellationToken);
+            perVolumeResults[i] = SearchVolume(activeIndexes[i]);
         });
 
         List<SearchResultDto> merged = [];

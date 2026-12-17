@@ -15,6 +15,89 @@ namespace SnapFind.Core.Tests;
 
 public sealed class SearchOrchestratorTests
 {
+    private sealed class RecordingEngine : IIndexEngine
+    {
+        public SearchRequest? Received { get; private set; }
+
+        public async Task<SearchResponse> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default)
+        {
+            Received = request;
+            if (request.Query.Length == 0)
+                await Task.Delay(350, cancellationToken);
+            return new SearchResponse([new SearchResultDto("合同.pdf", @"D:\资料", false, 1, [])], 1, 0);
+        }
+
+        public StatusResponse GetStatus(string? serviceMode = null) => new MockIndexEngine().GetStatus(serviceMode);
+        public Task<ReindexResponse> TriggerReindexAsync(string? driveLetter, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task AdvancedSearch_OnlyReturnsIndexHits_AndPassesAllConstraintsEvenWithoutName()
+    {
+        string pipeName = $"SnapFind.Advanced.{Guid.NewGuid():N}";
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("SnapFind_Advanced_");
+        var engine = new RecordingEngine();
+        await using var host = new PipeServerHost(pipeName, standalone: true, engine);
+        using var stop = new CancellationTokenSource();
+        Task server = host.RunAsync(host.CreateListeningInstance(), stop.Token);
+        try
+        {
+            await using var client = new SnapFindIpcClient(pipeName);
+            await client.ConnectAsync(TimeSpan.FromSeconds(3));
+            await using var history = new FrecencyStore(Path.Combine(dir.FullName, "frecency.db"));
+            await history.InitializeAsync();
+            await history.RecordLaunchAsync(@"D:\其它\旧稿.txt", "旧稿.txt", @"D:\其它", false);
+            await using var trigger = new RankedPlugin(triggered: true);
+            await using var calc = new CalcPlugin();
+            var search = new SearchOrchestrator(history, client, [calc], [trigger]) { EmptyQueryRecentLimit = 10 };
+            var filter = new AdvancedSearchFilter
+            {
+                Extensions = [".pdf", ".docx"], ModifiedFromUtcTicks = 10, ModifiedBeforeUtcTicks = 20,
+                MinBytes = 100, MaxBytes = 500
+            };
+            foreach (string raw in new[] { "", "items 合同", "=1+1", "file: 合同", @"资料\ 合同", Environment.ProcessPath! })
+            {
+                List<SearchBatchResult> batches = [];
+                await search.SearchProgressiveAsync(raw, batches.Add, CancellationToken.None, filter, @"D:\资料");
+                SearchBatchResult final = Assert.Single(batches);
+                Assert.True(final.IsFinal);
+                Assert.Null(final.ErrorMessage);
+                Assert.Equal(@"D:\资料\合同.pdf", Assert.Single(final.Items).ItemKey);
+                SearchRequest request = Assert.IsType<SearchRequest>(engine.Received);
+                Assert.Equal(SearchFilter.File, request.Filter);
+                Assert.Equal(@"D:\资料", request.ScopePath);
+                Assert.Equal(raw == "file: 合同" ? "合同" : raw, request.Query);
+                Assert.Equal(filter.Extensions, request.Advanced?.Extensions);
+                Assert.Equal(filter, request.Advanced! with { Extensions = filter.Extensions });
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await server;
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AdvancedSearch_OfflineScopeDoesNotFallBackToPlugins_AndRespectsCancellation()
+    {
+        await using var history = new FrecencyStore(":memory:");
+        await using var calc = new CalcPlugin();
+        var search = new SearchOrchestrator(history, null, [calc]);
+        List<SearchBatchResult> batches = [];
+        await search.SearchProgressiveAsync("=1+1", batches.Add, CancellationToken.None, scopePath: @"D:\资料");
+        SearchBatchResult final = Assert.Single(batches);
+        Assert.True(final.IsFinal);
+        Assert.Empty(final.Items);
+        Assert.Contains("未连接", final.ErrorMessage);
+        batches.Clear();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            search.SearchProgressiveAsync("", batches.Add, new CancellationToken(true), new AdvancedSearchFilter()));
+        Assert.Empty(batches);
+    }
+
     [Fact]
     public async Task FilterSwitches_KeepDisabledPrefixesLiteralAndOtherFiltersWorking()
     {

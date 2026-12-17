@@ -1,0 +1,160 @@
+<ui:FluentWindow x:Class="SnapFind.App.Views.AdvancedSearchWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:views="clr-namespace:SnapFind.App.Views"
+    xmlns:motion="clr-namespace:SnapFind.App.Motion"
+    Title="高级搜索" Width="960" Height="644" MinWidth="770" MinHeight="490"
+    WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True"
+    WindowCornerPreference="Round" WindowBackdropType="Mica" UseLayoutRounding="True"
+    FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI"
+    Foreground="{DynamicResource SfTextPrimaryBrush}">
+    <Grid Background="{DynamicResource SfWindowBgBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="252"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Border Grid.RowSpan="2" Background="{DynamicResource SfFooterBgBrush}"
+                BorderBrush="{DynamicResource SfDividerBrush}" BorderThickness="0,0,1,0"/>
+        <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+            <ui:SymbolIcon Symbol="Search20" FontSize="17" Foreground="{DynamicResource SfAccentBrush}"/>
+            <TextBlock Text="高级搜索" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0"/>
+        </StackPanel>
+        <ui:TitleBar Grid.ColumnSpan="2" Background="Transparent" Height="42" VerticalAlignment="Top"
+                     ButtonsForeground="{DynamicResource SfTextPrimaryBrush}"
+                     ShowMinimize="True" ShowMaximize="True" ShowClose="True"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="20,13,19,22">
+            <views:AdvancedSearchPanel x:Name="Filters"/>
+        </ScrollViewer>
+        <Grid x:Name="Workspace" Grid.Row="1" Grid.Column="1" Margin="26,8,26,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border Height="46" CornerRadius="10" Background="{DynamicResource SfInputBgBrush}" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{DynamicResource SfInputBorderBrush}"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource SfAccentBorderBrush}"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <ui:SymbolIcon Symbol="Search20" FontSize="19" Margin="15,0,10,0" Foreground="{DynamicResource SfAccentBrush}"/>
+                    <Button DockPanel.Dock="Right" Margin="0,0,8,0" ToolTip="清空文件名" AutomationProperties.Name="清空文件名"
+                            Click="OnClear">
+                        <ui:SymbolIcon Symbol="Dismiss20" FontSize="14"/>
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SfGhostIconButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text.Length, ElementName=Query}" Value="0">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Grid>
+                        <TextBlock Text="搜索文件名（可留空）" IsHitTestVisible="False" VerticalAlignment="Center"
+                                   FontSize="14" Margin="2,0" Foreground="{DynamicResource SfTextMutedBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text.Length, ElementName=Query}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBox x:Name="Query" Style="{StaticResource SfBareTextBoxStyle}" VerticalContentAlignment="Center"
+                                 Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}" FontSize="14"
+                                 AutomationProperties.Name="文件名" Foreground="{DynamicResource SfTextPrimaryBrush}"
+                                 CaretBrush="{DynamicResource SfAccentBrush}" PreviewKeyDown="OnQueryKey"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <TextBlock Grid.Row="1" Visibility="{Binding ShowStatusBanner, Converter={StaticResource BoolToVis}}"
+                       Text="{Binding StatusBannerText}" Margin="0,10,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SfTextSecondaryBrush}"/>
+            <DockPanel Grid.Row="2" Margin="1,23,1,12">
+                <TextBlock Text="搜索结果" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding LatencyText}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           FontSize="12" Foreground="{DynamicResource SfTextSecondaryBrush}"/>
+            </DockPanel>
+            <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SfDividerBrush}">
+                <Grid>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,45">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasResults}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Canvas Width="84" Height="72" Margin="0,0,0,18">
+                            <Path Data="M8,54 V15 Q8,9 14,9 H32 L40,17 H66 Q72,17 72,23 V54 Q72,60 66,60 H14 Q8,60 8,54Z"
+                                  Stroke="{DynamicResource SfAccentBorderBrush}" StrokeThickness="1.5" Fill="{DynamicResource SfAccentSoftBgBrush}"/>
+                            <Path Data="M20,30 H46 M20,39 H36" Stroke="{DynamicResource SfAccentBrush}" Opacity="0.55"
+                                  StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Ellipse Canvas.Left="44" Canvas.Top="35" Width="27" Height="27"
+                                     Fill="{DynamicResource SfWindowBgBrush}" Stroke="{DynamicResource SfAccentBrush}" StrokeThickness="2.5"/>
+                            <Line X1="67" Y1="58" X2="78" Y2="69" Stroke="{DynamicResource SfAccentBrush}" StrokeThickness="3" StrokeEndLineCap="Round"/>
+                        </Canvas>
+                        <TextBlock Text="{Binding EmptyMessage}" FontSize="14" Foreground="{DynamicResource SfTextSecondaryBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"/>
+                    </StackPanel>
+                    <ListBox x:Name="Files" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                             Style="{StaticResource SfSlidingListBoxStyle}" BorderBrush="{DynamicResource SfSelectedBrush}"
+                             Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}" Margin="-8,6,-8,6"
+                             MouseDoubleClick="OnDoubleClick" PreviewKeyDown="OnFilesKey" SelectionChanged="OnSelection">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource SfSlidingItemContainerStyle}">
+                                <Setter Property="Height" Value="60"/>
+                                <Setter Property="Margin" Value="0,1,8,1"/>
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="12,0">
+                                    <Image Width="28" Height="28" Source="{Binding IconSource}" Margin="0,0,12,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding MetadataText}" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SfTextSecondaryBrush}" FontSize="12" Margin="14,0,0,0"/>
+                                    <StackPanel VerticalAlignment="Center" ToolTip="{Binding ItemKey}">
+                                        <TextBlock views:HighlightTextBehavior.SourceText="{Binding Title}"
+                                                   views:HighlightTextBehavior.MatchRanges="{Binding MatchRanges}"
+                                                   Foreground="{DynamicResource SfTextPrimaryBrush}" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                                   Foreground="{DynamicResource SfTextSecondaryBrush}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+            <DockPanel Grid.Row="4" Visibility="Collapsed" motion:Reveal.IsShown="{Binding HasResults}" Margin="0,8,0,0">
+                <Button DockPanel.Dock="Right" Style="{StaticResource SfAccentButtonStyle}" Content="打开文件" Click="OnOpen"/>
+                <Button DockPanel.Dock="Right" Style="{StaticResource SfSubtleButtonStyle}" Content="打开所在目录"
+                        Click="OnLocate" Margin="0,0,10,0"/>
+                <TextBlock Text="{Binding Results.Count, StringFormat=显示 {0} 个文件}" VerticalAlignment="Center"
+                           FontSize="12" Foreground="{DynamicResource SfTextSecondaryBrush}"/>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

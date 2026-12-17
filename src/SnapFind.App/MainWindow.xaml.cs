@@ -86,6 +86,7 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
     internal Action<string>? PreviewRegisteredHotKey { get; set; }
     public string PreferredHotKeyPreset { get; private set; }
     public event Action? RequestOpenSettings;
+    public event Action<string>? RequestAdvancedSearch;
     public event Action<ThemeColorMode>? RequestChangeColorMode;
     public event Action? RequestReindexFromTray;
     public event Action? RequestExitFromTray;
@@ -724,6 +725,12 @@ public partial class MainWindow : Window, IDisposable, IResizeGripHost
         {
             SaveLayout(includePosition: true);
         }
+    }
+
+    private void OnOpenAdvancedSearch(object sender, RoutedEventArgs e)
+    {
+        HideLauncher();
+        RequestAdvancedSearch?.Invoke(_vm.QueryText);
     }
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)

@@ -12,7 +12,7 @@ namespace SnapFind.Engine.Storage;
 /// <summary>
 /// Thread-safe per-NTFS-volume in-memory index backed by zero-GC FileNode[] + Utf8NameArena + PinyinPool.
 /// </summary>
-public sealed class VolumeIndex : IDisposable
+public sealed partial class VolumeIndex : IDisposable
 {
     private static readonly string[] DefaultExcludedRoots =
     [
