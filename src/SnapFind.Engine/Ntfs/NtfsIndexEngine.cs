@@ -8,15 +8,21 @@ using SnapFind.Protocol;
 namespace SnapFind.Engine.Ntfs;
 
 /// <summary>
-/// Real multi-volume NTFS USN indexing engine with binary snapshot catch-up and 50ms-batched incremental watch.
+/// Coordinates NTFS journal workers and directory-based workers across mounted volumes.
 /// </summary>
 public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
 {
-    private sealed class VolumeSlot
+    private sealed class VolumeSlot : IDisposable
     {
         public required string DriveLetter { get; init; }
         public required string RootPath { get; init; }
-        public VolumeState State;
+        public volatile VolumeState State;
+        public Guid Identity;
+        public bool DirectoryMode;
+        public bool External;
+        public readonly CancellationTokenSource Stop = new();
+        public void Dispose() => Stop.Dispose();
+        public Task Worker = Task.CompletedTask;
         public VolumeIndex? Index;
         public bool SnapshotHit;
         public double? StartupMs;
@@ -79,33 +85,66 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
 
     private async Task RunAllVolumesAsync(CancellationToken ct)
     {
-        long totalStart = Stopwatch.GetTimestamp();
-        List<(string Drive, string Root)> targets = DiscoverNtfsDrives();
-
-        foreach ((string drive, string root) in targets)
+        try
         {
-            _volumes.TryAdd(drive, new VolumeSlot
+            while (true)
             {
-                DriveLetter = drive,
-                RootPath = root,
-                State = VolumeState.Scanning
-            });
+                ct.ThrowIfCancellationRequested();
+                var targets = DiscoverDrives();
+                foreach (var slot in _volumes.Values)
+                {
+                    if (targets.Any(t => t.DriveLetter == slot.DriveLetter && t.Identity == slot.Identity &&
+                        t.DirectoryMode == slot.DirectoryMode && t.External == slot.External)) continue;
+                    _volumes.TryRemove(slot.DriveLetter, out _);
+                    await StopWorkerAsync(slot).ConfigureAwait(false);
+                }
+                foreach (var slot in targets)
+                {
+                    if (!_volumes.TryAdd(slot.DriveLetter, slot)) { slot.Dispose(); continue; }
+                    slot.Worker = Task.Run(() => RunVolumeLifecycleAsync(slot, slot.Stop.Token), slot.Stop.Token);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            }
         }
-
-        Task[] workers = targets.Select(t => RunVolumeLifecycleAsync(t.Drive, t.Root, ct)).ToArray();
-
-        // Emit ready event as soon as initial scan/snapshot pass completes across volumes?
-        // Since RunVolumeLifecycleAsync runs the continuous watch loop, track initial pass via CountdownEvent/TaskCompletionSource.
-        // Instead, let's track initial readiness cleanly!
-        await Task.WhenAll(workers).ConfigureAwait(false);
-        _ = totalStart;
+        finally
+        {
+            var workers = _volumes.Values.ToArray();
+            _volumes.Clear();
+            await Task.WhenAll(workers.Select(StopWorkerAsync)).ConfigureAwait(false);
+        }
     }
 
-    private int _readyReportedCount;
-
-    private async Task RunVolumeLifecycleAsync(string drive, string root, CancellationToken ct)
+    private static async Task StopWorkerAsync(VolumeSlot slot)
     {
-        VolumeSlot slot = _volumes[drive];
+        await slot.Stop.CancelAsync().ConfigureAwait(false);
+        try { await slot.Worker.ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        finally { slot.Dispose(); }
+        // In-flight searches retain their snapshot until they finish.
+    }
+
+    private void Publish(VolumeSlot slot, VolumeIndex index)
+    {
+        lock (_exclusionLock)
+        {
+            index.SetExclusions(_exclusions);
+            Interlocked.Exchange(ref slot.Index, index);
+        }
+    }
+
+    private void Ready(VolumeSlot slot, VolumeIndex index, long start)
+    {
+        slot.StartupMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
+        slot.State = VolumeState.Watching;
+        IndexProgress?.Invoke(new IndexProgressEvent(slot.DriveLetter, index.ActiveCount, 100));
+        var volumes = _volumes.Values;
+        if (volumes.All(v => v.State == VolumeState.Watching))
+            IndexReady?.Invoke(new IndexReadyEvent(volumes.Count, volumes.Sum(v => (long)(v.Index?.ActiveCount ?? 0)), slot.StartupMs.Value));
+    }
+
+    private async Task RunVolumeLifecycleAsync(VolumeSlot slot, CancellationToken ct)
+    {
+        string drive = slot.DriveLetter, root = slot.RootPath;
         long start = Stopwatch.GetTimestamp();
 
         while (!ct.IsCancellationRequested)
@@ -114,6 +153,12 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
             {
                 slot.State = VolumeState.Scanning;
                 slot.ErrorMessage = null;
+
+                if (slot.DirectoryMode)
+                {
+                    await RunDirectoryAsync(slot, start, ct).ConfigureAwait(false);
+                    continue;
+                }
 
                 using SafeFileHandle volumeHandle = NtfsVolumeScanner.OpenVolumeHandle(drive);
                 Guid volGuid = NtfsVolumeScanner.GetVolumeGuid(root);
@@ -160,29 +205,9 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
                     _snapshotStore.Save(index);
                 }
 
-                VolumeIndex? oldIndex;
-                lock (_exclusionLock)
-                {
-                    // A rule change during snapshot catch-up or a long MFT scan must not
-                    // publish an index with stale exclusions.
-                    index.SetExclusions(_exclusions);
-                    oldIndex = Interlocked.Exchange(ref slot.Index, index);
-                }
-
-                oldIndex?.Dispose();
-
+                Publish(slot, index);
                 slot.SnapshotHit = snapshotHit;
-                slot.StartupMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
-                slot.State = VolumeState.Watching;
-
-                IndexProgress?.Invoke(new IndexProgressEvent(drive, index.ActiveCount, 100));
-
-                int totalVols = _volumes.Count;
-                if (Interlocked.Increment(ref _readyReportedCount) == totalVols)
-                {
-                    long totalEntries = _volumes.Values.Sum(v => (long)(v.Index?.ActiveCount ?? 0));
-                    IndexReady?.Invoke(new IndexReadyEvent(totalVols, totalEntries, slot.StartupMs ?? 0));
-                }
+                Ready(slot, index, start);
 
                 // Enter 50ms-batched incremental USN watch loop.
                 await WatchVolumeLoopAsync(volumeHandle, slot, index, ct).ConfigureAwait(false);
@@ -251,37 +276,93 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
         }
     }
 
-    private List<(string Drive, string Root)> DiscoverNtfsDrives()
+    private async Task RunDirectoryAsync(VolumeSlot slot, long start, CancellationToken ct)
     {
-        List<(string Drive, string Root)> drives = [];
+        string drive = slot.DriveLetter;
+        bool cache = !slot.External && slot.Identity != Guid.Empty;
+        if (cache && slot.Index == null &&
+            _snapshotStore.TryLoad(drive, slot.Identity, DirectoryCatalog.SnapshotMarker, _extraExcludedNames) is { } saved)
+        {
+            Publish(slot, saved);
+            slot.SnapshotHit = true;
+        }
+
+        // Start listening before walking the tree. Replay changes made during the scan.
+        using var monitor = new DirectoryMonitor(slot.RootPath);
+        var catalog = new DirectoryCatalog(slot.RootPath);
+        var records = catalog.Scan(ct, n => IndexProgress?.Invoke(new IndexProgressEvent(drive, n, 50)));
+        ct.ThrowIfCancellationRequested();
+        var index = VolumeIndex.BuildInitial(drive, slot.Identity, DirectoryCatalog.RootId,
+            DirectoryCatalog.SnapshotMarker, 0, records, _extraExcludedNames, Volatile.Read(ref _exclusions));
+        records.Clear();
+        records.TrimExcess();
+        bool Update()
+        {
+            if (!monitor.TryDrain(out var parents)) return false;
+            if (parents.Count != 0)
+            {
+                var changes = catalog.Reconcile(parents, ct);
+                if (changes.Count > 0) index.ApplyUsnBatch(changes, 0);
+            }
+            return true;
+        }
+        bool complete = Update();
+        ct.ThrowIfCancellationRequested();
+        Publish(slot, index);
+        if (!complete) { await Task.Delay(2000, ct).ConfigureAwait(false); return; }
+        if (cache)
+        {
+            try { _snapshotStore.Save(index); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { slot.ErrorMessage = "无法保存索引缓存，搜索仍可用。"; }
+        }
+        Ready(slot, index, start);
+        if (!monitor.CanWatch)
+        {
+            slot.ErrorMessage = "无法监听文件变化，已改为定期扫描。";
+            await Task.Delay(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
+            return;
+        }
+        var since = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(since) < TimeSpan.FromHours(6))
+        {
+            await Task.Delay(350, ct).ConfigureAwait(false);
+            if (!Update()) return;
+            index.CompactIfNeeded();
+        }
+    }
+
+    internal static bool Supports(DriveType type, string format, bool usb, bool includeExternal) =>
+        type is DriveType.Fixed or DriveType.Removable &&
+        (includeExternal || (type == DriveType.Fixed && !usb)) &&
+        (format.Equals("NTFS", StringComparison.OrdinalIgnoreCase) ||
+         format.Equals("exFAT", StringComparison.OrdinalIgnoreCase) ||
+         format.Equals("FAT32", StringComparison.OrdinalIgnoreCase));
+
+    private List<VolumeSlot> DiscoverDrives()
+    {
+        List<VolumeSlot> drives = [];
+        bool includeExternal = RemovablePolicy.Enabled;
         foreach (DriveInfo info in DriveInfo.GetDrives())
         {
             try
             {
-                if (info.DriveType != DriveType.Fixed || !info.IsReady)
-                {
-                    continue;
-                }
-
-                if (!string.Equals(info.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
                 string drive = info.Name.TrimEnd('\\', '/').ToUpperInvariant();
-                if (_driveFilter is not null && !_driveFilter.Any(f => string.Equals(f.TrimEnd('\\', '/'), drive, StringComparison.OrdinalIgnoreCase)))
+                if (_driveFilter != null && !_driveFilter.Any(f => string.Equals(f.TrimEnd('\\', '/'), drive, StringComparison.OrdinalIgnoreCase))) continue;
+                var type = info.DriveType;
+                if (type is not (DriveType.Fixed or DriveType.Removable) || !info.IsReady) continue;
+                bool external = type == DriveType.Removable || NtfsVolumeScanner.IsExternal(drive);
+                string format = info.DriveFormat;
+                if (!Supports(type, format, external, includeExternal)) continue;
+                drives.Add(new VolumeSlot
                 {
-                    continue;
-                }
-
-                drives.Add((drive, info.RootDirectory.FullName));
+                    DriveLetter = drive, RootPath = info.Name, Identity = NtfsVolumeScanner.GetVolumeGuid(info.Name),
+                    External = external, DirectoryMode = external || !format.Equals("NTFS", StringComparison.OrdinalIgnoreCase),
+                    State = VolumeState.Scanning
+                });
             }
-            catch
-            {
-                // Skip inaccessible drives gracefully.
-            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         }
-
         return drives;
     }
 
@@ -376,9 +457,8 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         await StopIndexingAsync().ConfigureAwait(false);
-        Interlocked.Exchange(ref _readyReportedCount, 0);
         StartIndexing();
-        string target = string.IsNullOrWhiteSpace(driveLetter) ? "all NTFS volumes" : driveLetter.Trim();
+        string target = string.IsNullOrWhiteSpace(driveLetter) ? "all supported volumes" : driveLetter.Trim();
         return new ReindexResponse(true, $"Reindex started for {target}.");
     }
 
@@ -412,9 +492,5 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
         _disposed = true;
 
         await StopIndexingAsync().ConfigureAwait(false);
-        foreach (VolumeSlot slot in _volumes.Values)
-        {
-            slot.Index?.Dispose();
-        }
     }
 }

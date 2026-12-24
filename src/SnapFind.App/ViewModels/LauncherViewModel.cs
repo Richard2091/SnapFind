@@ -534,7 +534,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
                 try
                 {
                     _ = await _ipcClient.ReindexAsync().ConfigureAwait(true);
-                    StatusBannerText = "已触发后台 NTFS 索引重建";
+                    StatusBannerText = "已触发后台文件索引重建";
                     ShowStatusBanner = true;
                 }
                 catch (Exception ex)
@@ -888,7 +888,7 @@ public sealed partial class LauncherViewModel : INotifyPropertyChanged, IAsyncDi
         }
         else
         {
-            StatusBannerText = "正在连接本地 NTFS 索引服务…（应用 / 计算器可正常使用）";
+            StatusBannerText = "正在连接本地文件索引服务…（应用 / 计算器可正常使用）";
             ShowStatusBanner = true;
             CanRetryElevation = false;
         }

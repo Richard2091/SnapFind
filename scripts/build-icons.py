@@ -8,8 +8,8 @@ Renders each SVG with headless Chrome/Edge at 1024px, downsamples with Pillow
 (the format every Windows loader, the C# compiler and Inno Setup accept).
 
 Outputs (src/SnapFind.App/Assets):
-    SnapFind.ico        dark artwork - exe / installer / taskbar, tray in dark theme
-    SnapFind.Light.ico  light artwork - tray in light theme
+    SnapFind.ico        dark artwork - tray in dark theme
+    SnapFind.Light.ico  light artwork - exe / installer / taskbar, tray in light theme
 """
 
 from __future__ import annotations

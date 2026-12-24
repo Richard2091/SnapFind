@@ -57,6 +57,22 @@ internal static unsafe class NtfsVolumeScanner
         return handle;
     }
 
+    // USB hard disks frequently report DRIVE_FIXED. Query the storage bus as well.
+    public static bool IsExternal(string drive)
+    {
+        using var handle = NtfsNative.CreateFileW(@"\\.\" + drive, 0,
+            NtfsNative.FileShareRead | NtfsNative.FileShareWrite | NtfsNative.FileShareDelete,
+            0, NtfsNative.OpenExisting, 0, 0);
+        if (handle.IsInvalid) return false;
+        byte* query = stackalloc byte[12];
+        new Span<byte>(query, 12).Clear(); // StorageDeviceProperty, PropertyStandardQuery
+        byte* descriptor = stackalloc byte[1024];
+        if (!NtfsNative.DeviceIoControl(handle, 0x002D1400, query, 12, descriptor, 1024, out int count, 0)
+            || count < 32) return false;
+        // STORAGE_DEVICE_DESCRIPTOR.RemovableMedia and BusType (USB, SD, MMC).
+        return descriptor[10] != 0 || *(uint*)(descriptor + 28) is 7 or 12 or 13;
+    }
+
     public static Guid GetVolumeGuid(string driveRootPath)
     {
         char* buffer = stackalloc char[128];

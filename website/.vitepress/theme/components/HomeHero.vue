@@ -13,7 +13,7 @@ const { theme } = useData<SnapFindThemeConfig>()
     <div class="hero-copy">
       <a class="hero-pill" :href="withBase('/changelog')">
         <span class="dot" />
-        <span>0.9.2 正式版</span>
+        <span>0.9.3 正式版</span>
         <span class="sep" />
         <span>索引修复与高级搜索</span>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>

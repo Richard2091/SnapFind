@@ -1465,6 +1465,11 @@
                                                        Foreground="{DynamicResource SfTextSecondaryBrush}" />
                                         </Border>
 
+                                        <CheckBox x:Name="ExternalIndex" Content="索引移动硬盘和 U 盘（整台电脑）"
+                                                  Click="OnExternalIndexClick" Margin="0,0,0,4" />
+                                        <TextBlock Text="默认索引固定磁盘。开启后，已连接和以后接入的移动盘也会加入共享搜索，拔出后移除。"
+                                                   TextWrapping="Wrap" FontSize="12" Margin="0,0,0,14"
+                                                   Foreground="{DynamicResource SfTextSecondaryBrush}" />
                                         <WrapPanel>
                                             <ui:Button Content="立即重建索引"
                                                        Appearance="Primary"

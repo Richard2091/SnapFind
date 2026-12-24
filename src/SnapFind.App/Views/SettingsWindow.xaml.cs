@@ -33,10 +33,26 @@ public partial class SettingsWindow : FluentWindow
         _themeManager = themeManager;
         _layoutStore = layoutStore;
         DataContext = _vm;
+        ExternalIndex.IsChecked = RemovablePolicy.Enabled;
         LauncherKeyBox.Committed += _vm.CommitHotKey;
         LauncherKeyBox.Feedback += _vm.ShowFeedback;
         _themeManager.ThemeChanged += OnThemeChanged;
         RestoreLayout();
+    }
+
+    private async void OnExternalIndexClick(object sender, RoutedEventArgs e)
+    {
+        ExternalIndex.IsEnabled = false;
+        try
+        {
+            string? error = await MachineExclusionEditor.SetExternalAsync(ExternalIndex.IsChecked == true).ConfigureAwait(true);
+            _vm.ShowFeedback(error ?? "移动盘设置已保存，索引服务将在几秒内更新。");
+        }
+        finally
+        {
+            ExternalIndex.IsChecked = RemovablePolicy.Enabled;
+            ExternalIndex.IsEnabled = true;
+        }
     }
 
     internal HotKeyRecorder LauncherRecorder => LauncherKeyBox;

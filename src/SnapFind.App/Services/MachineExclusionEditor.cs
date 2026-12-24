@@ -15,6 +15,11 @@ internal static class MachineExclusionEditor
     {
         try
         {
+            if (payload is "external-on" or "external-off")
+            {
+                RemovablePolicy.Enabled = payload == "external-on";
+                return 0;
+            }
             MachineExclusions.Save(Encoding.UTF8.GetString(Convert.FromBase64String(payload)));
             return 0;
         }
@@ -35,6 +40,14 @@ internal static class MachineExclusionEditor
 
         string payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(MachineExclusions.Serialize(normalized)));
         if (payload.Length > 30000) return "排除规则过长，请精简后重试。";
+        return await SavePolicyAsync(payload, () => MachineExclusions.Current.SequenceEqual(normalized)).ConfigureAwait(true);
+    }
+
+    public static Task<string?> SetExternalAsync(bool enabled) =>
+        SavePolicyAsync(enabled ? "external-on" : "external-off", () => RemovablePolicy.Enabled == enabled);
+
+    private static async Task<string?> SavePolicyAsync(string payload, Func<bool> verify)
+    {
         string? executable = Environment.ProcessPath;
         if (executable is null || !Path.GetFileName(executable).Equals("SnapFind.App.exe", StringComparison.OrdinalIgnoreCase))
             return "请从 SnapFind.App.exe 启动后修改共享索引。";
@@ -52,7 +65,7 @@ internal static class MachineExclusionEditor
             if (helper is null) return "无法启动共享索引设置程序。";
             await helper.WaitForExitAsync().ConfigureAwait(true);
             MachineExclusions.Reload();
-            return helper.ExitCode == 0 && MachineExclusions.Current.SequenceEqual(normalized)
+            return helper.ExitCode == 0 && verify()
                 ? null : "未能保存共享索引规则，请检查管理员权限。";
         }
         catch (Win32Exception ex)
