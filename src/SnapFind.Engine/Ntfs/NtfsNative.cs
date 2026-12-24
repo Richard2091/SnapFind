@@ -58,7 +58,8 @@ internal static unsafe partial class NtfsNative
         char* lpszVolumeName,
         uint cchBufferLength);
 
-    [StructLayout(LayoutKind.Sequential)]
+    // Win32 FILETIME consists of two DWORDs, so its alignment is 4 even on x64.
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
     public struct ByHandleFileInformation
     {
         public uint FileAttributes;

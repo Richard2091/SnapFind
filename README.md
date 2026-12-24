@@ -2,13 +2,13 @@
 
 [项目官网](https://richard2091.github.io/SnapFind/) · [快速开始](https://richard2091.github.io/SnapFind/guide/getting-started) · [构建与打包](#构建与打包) · [许可说明](LICENSING.md)
 
-SnapFind 是面向 Windows 10、Windows 11 的文件搜索与应用启动器。当前源码版本为 **0.9.1**，安装包目标为 **64 位 Windows（x64）**。版本号由 [Directory.Build.props](Directory.Build.props) 统一管理。
+SnapFind 是面向 Windows 10、Windows 11 的文件搜索与应用启动器。当前源码版本为 **0.9.2**，安装包目标为 **64 位 Windows（x64）**。版本号由 [Directory.Build.props](Directory.Build.props) 统一管理。
 
 ## 开始使用
 
-[版本发布页](https://github.com/Richard2091/SnapFind/releases)尚无安装包时，可按[构建与打包](#构建与打包)在本地生成安装包。
+从[版本发布页](https://github.com/Richard2091/SnapFind/releases/latest)下载安装包，也可按[构建与打包](#构建与打包)在本地生成安装包。
 
-运行 `SnapFind-Setup-0.9.1-x64.exe`，按中文向导选择安装位置和选项。登录后在托盘启动主程序与开机运行文件索引服务可以分别设置。更新安装会关闭正在运行的主程序并暂停索引。具体步骤见[快速开始](website/guide/getting-started.md)。
+运行 `SnapFind-Setup-0.9.2-x64.exe`，按中文向导选择安装位置和选项。登录后在托盘启动主程序与开机运行文件索引服务可以分别设置。更新安装会关闭正在运行的主程序并暂停索引。具体步骤见[快速开始](website/guide/getting-started.md)。
 
 按 `Alt+空格` 或连按两次 `Ctrl` 唤醒搜索框。输入名称片段、拼音或首字母，按回车打开选中项。点击齿轮或输入 `>settings` 打开偏好设置。
 

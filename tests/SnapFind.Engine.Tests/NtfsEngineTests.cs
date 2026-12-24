@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SnapFind.Engine.Ntfs;
 using SnapFind.Engine.Storage;
 using SnapFind.Protocol;
@@ -7,6 +8,16 @@ namespace SnapFind.Engine.Tests;
 
 public sealed class NtfsEngineTests
 {
+    [Fact]
+    public void FileInformation_UsesWin32FileTimeAlignment()
+    {
+        Assert.Equal(52, Marshal.SizeOf<NtfsNative.ByHandleFileInformation>());
+        Assert.Equal(44, Marshal.OffsetOf<NtfsNative.ByHandleFileInformation>(
+            nameof(NtfsNative.ByHandleFileInformation.FileIndexHigh)).ToInt32());
+        Assert.Equal(48, Marshal.OffsetOf<NtfsNative.ByHandleFileInformation>(
+            nameof(NtfsNative.ByHandleFileInformation.FileIndexLow)).ToInt32());
+    }
+
     [Fact]
     public async Task NtfsIndexEngine_GracefullyHandlesNonElevatedOrAccessibleDrives()
     {

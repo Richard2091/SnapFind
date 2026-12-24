@@ -14,7 +14,13 @@ const { theme } = useData()
 
 这里记录各版本的改动。安装和本地构建方法见[安装与首次使用](/guide/getting-started)。<span v-if="theme.repo">可下载版本以<a :href="theme.releases" target="_blank" rel="noopener">发布页</a>为准。</span>
 
-## 0.9.1 预览版 <Badge type="tip" text="当前版本" />
+## 0.9.2 <Badge type="tip" text="当前版本" />
+
+- 修复部分 NTFS 分区显示索引运行正常、却搜不到任何文件的问题。升级后会自动重建根目录编号异常的索引，扫描期间搜索结果可能不完整。
+- 支持输入完整路径直达文件或文件夹，也可以用空格分隔上级目录和文件名进行搜索。
+- 高级搜索可按扩展名、文件大小和修改时间筛选文件。
+
+## 0.9.1 预览版
 
 ### 搜索与快捷动作
 

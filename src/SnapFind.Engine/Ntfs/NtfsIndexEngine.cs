@@ -121,6 +121,12 @@ public sealed class NtfsIndexEngine : IIndexEngine, IAsyncDisposable
                 (ulong journalId, long nextUsn) = NtfsVolumeScanner.QueryOrCreateUsnJournal(volumeHandle);
 
                 VolumeIndex? index = _snapshotStore.TryLoad(drive, volGuid, journalId, _extraExcludedNames);
+                // Older builds stored a misaligned root FRN, hiding the whole directory tree.
+                if (index is not null && index.RootFrn != rootFrn)
+                {
+                    index.Dispose();
+                    index = null;
+                }
                 bool snapshotHit = index is not null;
 
                 if (index is not null)

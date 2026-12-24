@@ -1,6 +1,6 @@
 ---
 title: 快速开始
-description: 安装 SnapFind 0.9.1，设置登录启动、文件索引和快捷搜索，使用常用工具与文件预览。
+description: 安装 SnapFind 0.9.2，设置登录启动、文件索引和快捷搜索，使用常用工具与文件预览。
 ---
 
 <script setup>
@@ -23,7 +23,7 @@ SnapFind 可按文件名、拼音或首字母搜索本机文件、文件夹和�
 
 ## 下载与安装
 
-本页对应源码版本 **0.9.1**。请使用可信来源提供的 `SnapFind-Setup-0.9.1-x64.exe`。
+本页对应源码版本 **0.9.2**。请使用可信来源提供的 `SnapFind-Setup-0.9.2-x64.exe`。
 
 <p v-if="theme.repo">可在<a :href="theme.releases" target="_blank" rel="noopener">版本发布页</a>查看已发布的安装包。实际可下载的版本以页面所列文件为准。</p>
 <p v-else>此站点未配置发布仓库。如已有源码，可在本地生成安装包。</p>
